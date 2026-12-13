@@ -45,17 +45,28 @@ export const DAGITIM_HEDEFI: Partial<Record<RolId, bigint>> = {
 export const HATA_ACIKLAMALARI: Record<string, string> = {
   "STK degil": "Bu işlemi sadece kayıtlı STK'lar yapabilir.",
   Yetkisiz: "Bu işlemi sadece kampanya yöneticisi yapabilir.",
-  "Kanit uyusmuyor": "İkinci STK farklı bir belgeyi onaylamaya çalıştı. İki onayın aynı kanıta dayanması gerekir.",
+  "Plan kesinlesti": "Harcama planı artık değiştirilemez.",
+  "Plan kesinlesmedi": "Önce yönetici harcama planını kesinleştirmeli.",
+  "Katilim eksik": "Üç STK da katılımını kabul etmeli.",
+  "Katilim zaten kabul edildi": "Bu STK daha önce katıldı.",
+  "Gecersiz STK": "Her STK farklı ve geçerli bir adres kullanmalı.",
+  "Gecersiz tedarikci": "Tedarikçi adresi sıfır adresi olamaz ve yönetici adresinden farklı olmalıdır.",
+  "Kod kullanildi": "Bu kod daha önce kullanıldı. Karttaki yeni bir kodu seç.",
+  "Kod zaten kayitli": "Teslim kodu zaten bir karta atanmış.",
+  "Gecersiz aile": "Aile kimliği boş olamaz.",
+  "Olusturan STK teslim edemez": "Talebi oluşturan STK bu talebin teslimini kaydedemez.",
   "Zaten onayladin": "Bir STK aynı aşamayı iki kez onaylayamaz.",
   "Sira bu asamada degil": "Aşamalar sırayla onaylanır; bu aşamanın sırası değil.",
   "Asama yok": "Böyle bir aşama yok.",
   "Bagis 0 olamaz": "Bağış miktarı 0 olamaz.",
   "Kampanya sona erdi": "Kampanya süresi doldu; yeni bağış ya da onay kabul edilmiyor.",
   "Sure dolmadi": "Kampanya sürerken iade alınamaz.",
-  "Kampanya tamamlandi": "Tüm aşamalar tamamlandığı için iade yok.",
+  "Yetersiz bakiye": "Ödeme için kasada yeterli bakiye yok. Son oy kaydedilmedi.",
+  "Odeme basarisiz": "Tedarikçiye ödeme yapılamadı. Son oy kaydedilmedi.",
+  "Kasa bos": "İade edilebilecek bakiye kalmadı.",
   "Iade edilecek bagis yok": "Bu hesabın iade alacağı bağış kalmadı.",
   "Iade basarisiz": "İade gönderilemedi.",
-  "Aile zaten kayitli": "Bu kod zaten kayıtlı.",
+  "Aile zaten kayitli": "Bu aile kimliği zaten kayıtlı.",
   "Kayitsiz aile": "Talep girmek için önce aile kaydedilmeli.",
   "Kayitsiz kod": "Bu kod kayıtlı bir aileye ait değil. Hayalet aileye teslim yazılamaz.",
   "Kaydeden STK teslim edemez": "Aileyi kaydeden STK teslimi kendisi onaylayamaz; ikinci bir kurum gerekir.",
@@ -79,16 +90,30 @@ export function kodHash(kod: string): Hash {
   return keccak256(toHex(kod));
 }
 
-export function kanitHash(belgeAdi: string): Hash {
-  return keccak256(toHex(belgeAdi));
+/** Dosya tarayıcıda kalır. Sadece içeriğin Keccak-256 özeti oyla gönderilir. */
+export async function kanitHash(dosya: Blob): Promise<Hash> {
+  return keccak256(new Uint8Array(await dosya.arrayBuffer()));
 }
 
-/** Ailelere verilecek okunaklı kod: karışan harfler (0/O, 1/I) yok. */
-export function aileKoduUret(): string {
-  const harfler = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  const rastgele = crypto.getRandomValues(new Uint8Array(12));
-  const k = Array.from(rastgele, (b) => harfler[b % harfler.length]).join("");
-  return `${k.slice(0, 3)}-${k.slice(3, 7)}-${k.slice(7, 11)}`;
+export interface AileKarti {
+  aileId: Hash;
+  kodlar: string[];
+}
+
+export const KOD_SAYISI = 8;
+
+function teslimKoduUret(): string {
+  const alfabe = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const rastgele = crypto.getRandomValues(new Uint8Array(16));
+  const s = Array.from(rastgele, (n) => alfabe[n % 32]).join("");
+  return [s.slice(0, 4), s.slice(4, 8), s.slice(8, 12), s.slice(12)].join("-");
+}
+
+export function kartUret(): AileKarti {
+  const aileId = toHex(crypto.getRandomValues(new Uint8Array(32)));
+  const kodlar = new Set<string>();
+  while (kodlar.size < KOD_SAYISI) kodlar.add(teslimKoduUret());
+  return { aileId, kodlar: [...kodlar] };
 }
 
 // ---------------------------------------------------------------------------
@@ -153,6 +178,9 @@ export async function islemGonder(
     } as never);
     const hash = await cuzdan(rol).writeContract(request as never);
     const makbuz = await publicClient.waitForTransactionReceipt({ hash });
+    if (makbuz.status !== "success") {
+      return { ok: false, sebep: "İşlem geri alındı", aciklama: "Durum değişmedi. İşlem ücreti kesilmiş olabilir." };
+    }
     const olaylar = parseEventLogs({ abi, logs: makbuz.logs }).map((l) => ({
       ad: l.eventName as string,
       args: (l.args ?? {}) as Record<string, unknown>,
@@ -179,7 +207,8 @@ export async function kampanyaKur(
     ],
   });
   const makbuz = await publicClient.waitForTransactionReceipt({ hash });
-  const sozlesme = makbuz.contractAddress!;
+  if (makbuz.status !== "success" || !makbuz.contractAddress) throw new Error("Sözleşme yüklenemedi.");
+  const sozlesme = makbuz.contractAddress;
   for (const [i, a] of ASAMALAR.entries()) {
     ilerleme?.(`Aşama ekleniyor (${i + 2}/3)`);
     const s = await islemGonder(sozlesme, "yonetici", "asamaEkle", [a.aciklama, a.tutar]);
@@ -258,7 +287,7 @@ export interface Asama {
 
 export interface Talep {
   id: number;
-  aileHash: Hash;
+  aileId: Hash;
   kategori: number;
   adet: bigint;
   aciliyet: number;
@@ -268,6 +297,10 @@ export interface Talep {
 }
 
 export interface Durum {
+  planKesinlesti: boolean;
+  katilan: Record<"stkA" | "stkB" | "stkC", boolean>;
+  katilimSayisi: number;
+  iadeHavuzu: bigint;
   kasa: bigint;
   toplamBagis: bigint;
   siradakiAsama: bigint;
@@ -287,6 +320,12 @@ export async function durumOku(sozlesme: Address): Promise<Durum> {
   const oku = (functionName: string, args: readonly unknown[] = []) =>
     publicClient.readContract({ address: sozlesme, abi, functionName, args } as never) as Promise<unknown>;
 
+  const [planKesinlesti, katilimSayisi, katilimlar, iadeHavuzu] = await Promise.all([
+    oku("planKesinlesti") as Promise<boolean>,
+    oku("katilimSayisi") as Promise<bigint>,
+    Promise.all((["stkA", "stkB", "stkC"] as const).map((rol) => oku("katildi", [adres(rol)]) as Promise<boolean>)),
+    oku("iadeHavuzu") as Promise<bigint>,
+  ]);
   const [kasa, toplamBagis, siradakiAsama, asamaSayisi, ihtiyac, toplamTeslim, talepSayisi, sonTarih, blok] =
     await Promise.all([
       publicClient.getBalance({ address: sozlesme }),
@@ -328,6 +367,10 @@ export async function durumOku(sozlesme: Address): Promise<Durum> {
   const bagislar = Object.fromEntries(bagisciRolleri.map((r, i) => [r, bagisListesi[i]]));
 
   return {
+    planKesinlesti,
+    katilan: { stkA: katilimlar[0], stkB: katilimlar[1], stkC: katilimlar[2] },
+    katilimSayisi: Number(katilimSayisi),
+    iadeHavuzu,
     kasa,
     toplamBagis,
     siradakiAsama,
@@ -367,7 +410,7 @@ export function tahminiZincirSaati(d: Durum, simdiMs = Date.now()): number {
 }
 
 export async function olaylariGetir(sozlesme: Address, baslangicBlogu: bigint): Promise<ZincirOlayi[]> {
-  const sonBlok = await publicClient.getBlockNumber();
+  const sonBlok = await publicClient.getBlockNumber({ cacheTime: 0 });
   const loglar = [];
   for (let bas = baslangicBlogu; bas <= sonBlok; bas += LOG_PARCA) {
     const son = bas + LOG_PARCA - 1n < sonBlok ? bas + LOG_PARCA - 1n : sonBlok;

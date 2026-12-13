@@ -1,57 +1,42 @@
-# Sample Hardhat 3 Project (`node:test` and `viem`)
+# Afet Bağış Takip
 
-This project showcases a Hardhat 3 project using the native Node.js test runner (`node:test`) and the `viem` library for Ethereum interactions.
+[Canlı demo](https://afet-bagis-takip.vercel.app) · [Demoyu çalıştırma](web/README.md)
 
-To learn more about Hardhat 3, please visit the [Getting Started guide](https://hardhat.org/docs/getting-started#getting-started-with-hardhat-3). To share your feedback, join our [Hardhat 3](https://hardhat.org/hardhat3-telegram-group) Telegram group or [open an issue](https://github.com/NomicFoundation/hardhat/issues/new) in our GitHub issue tracker.
+Örnek kampanyada iki bağışçı, bir konteyner kent için 500 battaniyenin satın alınmasına ve bölgeye gönderilmesine katkıda bulunuyor. Satın alma ve sevkiyat için ayrı ayrı ödeme yapılıyor.
 
-## Project Overview
+Yönetici harcama planını kesinleştiriyor. Üç STK da plana katılınca kampanya bağışa açılıyor. Her aşamada iki STK aynı dosya özetini onaylarsa sözleşme tedarikçiye ödeme yapıyor. Fatura dosyası tarayıcıda kalıyor.
 
-This example project includes:
+Teslim sırasında aileden cüzdan istenmiyor. Görevli, ailenin kartındaki tek bir kodla aynı ziyarette birden fazla talebi karşılayabiliyor. Aileyi kaydeden veya talebi açan STK o talebin teslimini bildiremiyor. Süre sonunda bağışçılar kalan bakiyeden bağışları oranında iade alabiliyor.
 
-- A simple Hardhat configuration file.
-- Foundry-compatible Solidity unit tests.
-- TypeScript integration tests using [`node:test`](https://nodejs.org/api/test.html), the new Node.js native test runner, and [`viem`](https://viem.sh/).
-- Examples demonstrating how to connect to different types of networks, including locally simulating OP mainnet.
+## Kurulum
 
-## Usage
+Node.js 24 ile proje kökünde çalıştırın.
 
-### Running Tests
-
-To run all the tests in the project, execute the following command:
-
-```shell
-npx hardhat test
+```sh
+npm ci
+npm --prefix web ci
 ```
 
-You can also selectively run the Solidity or `node:test` tests:
+## Sözleşme ve testler
 
-```shell
+Sözleşme ve Solidity testleri [contracts](contracts) klasöründe. Hardhat ile testleri çalıştırmak ve arayüzün kullandığı sözleşmeyi güncellemek için aşağıdaki komutları kullanın.
+
+```sh
 npx hardhat test solidity
-npx hardhat test nodejs
+npx hardhat build --build-profile production --force
+npm --prefix web run sync-abi
 ```
 
-### Make a deployment to Sepolia
+Arayüz, derleme çıktısı yoksa depodaki [ABI ve oluşturma kodunu](web/src/contract/YardimKampanyasi.ts) kullanır. Sözleşmeyi değiştirdiyseniz yeni bir kampanya başlatın.
 
-This project includes an example Ignition module to deploy the contract. You can deploy this module to a locally simulated chain or to Sepolia.
+## İşlem maliyetlerini karşılaştırma
 
-To run the deployment to a local chain:
+Rapordaki ölçümlerde başlangıç sürümü olarak [5ee5e92](https://github.com/HakanGnes/afet-bagis-takip/tree/5ee5e92dd51a60234eb6e94a666c9f230b695e35) kullanıldı. Sonuçları yeniden almak için bu sürümü ayrı bir klasöre çıkarın. Windows'ta PowerShell 7 ile proje kökünden çalıştırın.
 
-```shell
-npx hardhat ignition deploy ignition/modules/Counter.ts
+```powershell
+.\scripts\olcum.ps1 -AKaynak 'C:\proje\ilk-surum' -AracDizini 'C:\proje\araclar'
 ```
 
-To run the deployment to Sepolia, you need an account with funds to send the transaction. The provided Hardhat configuration includes a Configuration Variable called `SEPOLIA_PRIVATE_KEY`, which you can use to set the private key of the account you want to use.
+Örnekteki yolları kendi klasörlerinize göre değiştirin. İlk klasörde `contracts`, araç klasöründe Foundry 1.10.1 (`forge.exe`, `anvil.exe`, `cast.exe`), Solidity 0.8.34 (`solc.exe`) ve `forge-std-1.17.0/src` olmalı. Ölçüm için web bağımlılıklarını kurmak yeterli.
 
-You can set the `SEPOLIA_PRIVATE_KEY` variable using the `hardhat-keystore` plugin or by setting it as an environment variable.
-
-To set the `SEPOLIA_PRIVATE_KEY` config variable using `hardhat-keystore`:
-
-```shell
-npx hardhat keystore set SEPOLIA_PRIVATE_KEY
-```
-
-After setting the variable, you can run the deployment with the Sepolia network:
-
-```shell
-npx hardhat ignition deploy --network sepolia ignition/modules/Counter.ts
-```
+Betik iki sürümü de iyileştirici kapalı ve açıkken sınar. Her işlemi yerel Anvil ağında üç kez ölçer. Sonuçlar `olcum-AB-*` klasöründeki `ozet.json` ve `karsilastirma.json` dosyalarına yazılır.

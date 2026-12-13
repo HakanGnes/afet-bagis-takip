@@ -4,7 +4,7 @@ pragma solidity ^0.8.24;
 /// @title Afet bağışları için şeffaf, aşamalı yardım kampanyası
 /// @notice Bağışlar sözleşmede bekler; her aşamanın parası 3 STK'dan 2'si
 ///         aynı kanıtı onaylayınca tedarikçiye ödenir. Son kilometrede
-///         aileler kişisel veri olmadan, tek kullanımlık kodun hash'iyle izlenir.
+///         aileler sabit, rastgele bir kimlikle izlenir. Her ziyarette bir kod tüketilir.
 ///         Aileler ihtiyaçlarını sahadaki STK aracılığıyla talep eder; talebi
 ///         farklı bir STK doğrular ve teslim, doğrulanmış talebe bağlanır.
 contract YardimKampanyasi {
@@ -14,15 +14,15 @@ contract YardimKampanyasi {
     struct Asama {
         string aciklama;      // ör. "500 battaniye satın alma"
         uint256 tutar;        // bu aşamada tedarikçiye ödenecek miktar (wei)
-        uint256 onaySayisi;
+        uint256 onaySayisi;   // Aynı özete verilen en yüksek oy sayısı
         bool tamamlandi;
-        bytes32 kanitHash;    // fatura / irsaliye / fotoğrafın hash'i
+        bytes32 kanitHash;     // Yalnızca eşik sağlandığında kazanan özet
     }
 
     struct Aile {
         address kaydeden;       // aileyi kaydeden STK
         uint256 sonTeslim;      // son teslim zamanı (0 = hiç teslim almadı)
-        uint256 teslimSayisi;   // bu aileye kaç kez teslim yapıldı
+        uint256 teslimSayisi;  // Başarılı ziyaret sayısı (toplu teslim de bir ziyaret)
     }
 
     // Sabit kategoriler: serbest metin yok, böylece zincire hassas veri yazılamaz
@@ -32,7 +32,7 @@ contract YardimKampanyasi {
     enum TalepDurumu { Beklemede, Dogrulandi, Karsilandi, Reddedildi }
 
     struct Talep {
-        bytes32 aileHash;         // talebi yapan ailenin kod hash'i
+        bytes32 aileId;         // talebi yapan ailenin sabit kimliği
         Kategori kategori;
         uint256 adet;
         uint8 aciliyet;           // 1 = normal, 2 = yüksek, 3 = acil
@@ -49,12 +49,16 @@ contract YardimKampanyasi {
     address payable public tedarikci;
     mapping(address => bool) public stkMi;
     uint256 public constant ESIK = 2;                 // 3 STK'dan 2'si onaylamalı
+    bool public planKesinlesti;
+    mapping(address => bool) public katildi;
+    uint256 public katilimSayisi;
 
     // ------------------------------------------------------------------
     // Aşamalar ve onaylar
     // ------------------------------------------------------------------
     Asama[] public asamalar;
     mapping(uint256 => mapping(address => bool)) public onayladiMi;
+    mapping(uint256 => mapping(bytes32 => uint256)) public kanitOylari;
     uint256 public siradakiAsama;
 
     // ------------------------------------------------------------------
@@ -69,9 +73,12 @@ contract YardimKampanyasi {
     // ------------------------------------------------------------------
     // Son kilometre: aileler ve teslimler
     // ------------------------------------------------------------------
-    mapping(bytes32 => Aile) public aileler;          // kod hash'i → aile bilgisi
+    uint256 public constant KOD_SAYISI = 8;
+    mapping(bytes32 => Aile) public aileler;         // Sabit aile kimliği → kayıt
+    mapping(bytes32 => bytes32) public kodAilesi;    // Kod özeti → sabit aile kimliği
+    mapping(bytes32 => bool) public kodKullanildi;   // Kullanılan özet yeniden kaydedilemez
     uint256 public constant BEKLEME_SURESI = 30 days; // aynı kategoride iki teslim arası
-    uint256 public toplamTeslim;
+    uint256 public toplamTeslim; // Başarılı ziyaret sayısı
 
     // ------------------------------------------------------------------
     // İhtiyaç talepleri
@@ -89,11 +96,14 @@ contract YardimKampanyasi {
     event AsamaOnaylandi(uint256 indexed id, address indexed stk, bytes32 kanitHash);
     event OdemeYapildi(uint256 indexed id, address tedarikci, uint256 tutar);
     event IadeYapildi(address indexed bagisci, uint256 miktar);
-    event AileKaydedildi(bytes32 indexed kodHash, address indexed stk);
-    event TalepOlusturuldu(uint256 indexed id, bytes32 indexed aileHash, Kategori kategori, uint256 adet, uint8 aciliyet, address stk);
+    event PlanKesinlesti();
+    event KatilimKabulEdildi(address indexed stk, uint256 katilimSayisi);
+    event AileKaydedildi(bytes32 indexed aileId, address indexed stk);
+    event ZiyaretKaydedildi(bytes32 indexed aileId, bytes32 indexed kodHash, address indexed stk, uint256 talepAdedi);
+    event TalepOlusturuldu(uint256 indexed id, bytes32 indexed aileId, Kategori kategori, uint256 adet, uint8 aciliyet, address stk);
     event TalepDogrulandi(uint256 indexed id, address indexed stk);
     event TalepReddedildi(uint256 indexed id, address indexed stk);
-    event TeslimYapildi(bytes32 indexed kodHash, address indexed stk, uint256 indexed talepId, Kategori kategori);
+    event TeslimYapildi(bytes32 indexed aileId, address indexed stk, uint256 indexed talepId, Kategori kategori);
 
     // ------------------------------------------------------------------
     // Yetki kontrolleri
@@ -109,10 +119,13 @@ contract YardimKampanyasi {
     }
 
     constructor(address[3] memory _stkler, address payable _tedarikci, uint256 _sureDakika) {
+        require(_tedarikci != address(0) && _tedarikci != msg.sender, "Gecersiz tedarikci");
         yonetici = msg.sender;
         tedarikci = _tedarikci;
         for (uint256 i = 0; i < 3; i++) {
-            stkMi[_stkler[i]] = true;
+            address stk = _stkler[i];
+            require(stk != address(0) && stk != msg.sender && stk != _tedarikci && !stkMi[stk], "Gecersiz STK");
+            stkMi[stk] = true;
         }
         sonTarih = block.timestamp + _sureDakika * 1 minutes;
     }
@@ -120,7 +133,34 @@ contract YardimKampanyasi {
     // ------------------------------------------------------------------
     // Kampanya yönetimi
     // ------------------------------------------------------------------
+    function _sureKontrol() private view {
+        require(block.timestamp <= sonTarih, "Kampanya sona erdi");
+    }
+
+    function planiKesinlestir() external sadeceYonetici {
+        _sureKontrol();
+        require(!planKesinlesti, "Plan kesinlesti");
+        planKesinlesti = true;
+        emit PlanKesinlesti();
+    }
+
+    function katilimiKabulEt() external sadeceSTK {
+        _sureKontrol();
+        require(planKesinlesti, "Plan kesinlesmedi");
+        require(!katildi[msg.sender], "Katilim zaten kabul edildi");
+        katildi[msg.sender] = true;
+        katilimSayisi++;
+        emit KatilimKabulEdildi(msg.sender, katilimSayisi);
+    }
+
+    function _acikKampanya() private view {
+        _sureKontrol();
+        require(katilimSayisi == 3, "Katilim eksik");
+    }
+
     function asamaEkle(string calldata aciklama, uint256 tutar) external sadeceYonetici {
+        _sureKontrol();
+        require(!planKesinlesti, "Plan kesinlesti");
         asamalar.push(Asama(aciklama, tutar, 0, false, bytes32(0)));
         emit AsamaEklendi(asamalar.length - 1, aciklama, tutar);
     }
@@ -129,7 +169,7 @@ contract YardimKampanyasi {
     // Bağış
     // ------------------------------------------------------------------
     function bagisYap() external payable {
-        require(block.timestamp <= sonTarih, "Kampanya sona erdi");
+        _acikKampanya();
         require(msg.value > 0, "Bagis 0 olamaz");
         bagislar[msg.sender] += msg.value;
         toplamBagis += msg.value;
@@ -137,28 +177,22 @@ contract YardimKampanyasi {
     }
 
     // ------------------------------------------------------------------
-    // Aşama onayı ve ödeme (2-of-3 çoklu imza)
+    // Aşama onayı ve ödeme (aynı özet için üç STK adresinden ikisi)
     // ------------------------------------------------------------------
     function onayla(uint256 id, bytes32 kanitHash) external sadeceSTK {
-        require(block.timestamp <= sonTarih, "Kampanya sona erdi");
+        _acikKampanya();
         require(id < asamalar.length, "Asama yok");
         require(id == siradakiAsama, "Sira bu asamada degil");
         require(!onayladiMi[id][msg.sender], "Zaten onayladin");
 
         Asama storage a = asamalar[id];
-
-        // İlk onaylayan kanıtı belirler, diğerleri AYNI kanıtı onaylamalı
-        if (a.onaySayisi == 0) {
-            a.kanitHash = kanitHash;
-        } else {
-            require(a.kanitHash == kanitHash, "Kanit uyusmuyor");
-        }
-
         onayladiMi[id][msg.sender] = true;
-        a.onaySayisi++;
+        uint256 oy = ++kanitOylari[id][kanitHash];
+        if (oy > a.onaySayisi) a.onaySayisi = oy;
         emit AsamaOnaylandi(id, msg.sender, kanitHash);
 
-        if (a.onaySayisi >= ESIK) {
+        if (oy == ESIK) {
+            a.kanitHash = kanitHash;
             require(address(this).balance >= a.tutar, "Yetersiz bakiye");
             // Önce durumu güncelle, SONRA para gönder (reentrancy koruması)
             a.tamamlandi = true;
@@ -174,18 +208,18 @@ contract YardimKampanyasi {
     // ------------------------------------------------------------------
     function iadeAl() external {
         require(block.timestamp > sonTarih, "Sure dolmadi");
-        require(asamalar.length == 0 || siradakiAsama < asamalar.length, "Kampanya tamamlandi");
 
         uint256 bagis = bagislar[msg.sender];
         require(bagis > 0, "Iade edilecek bagis yok");
 
         // İlk iade isteğinde kasadaki parayı "dondur"
         if (!iadeBasladi) {
+            require(address(this).balance > 0, "Kasa bos");
             iadeBasladi = true;
             iadeHavuzu = address(this).balance;
         }
 
-        // Herkes bağışı oranında pay alır; sıranın önemi yok
+        // Paylar ilk havuzdan hesaplanır. Bölmeden kalan küsurat sözleşmede kalır.
         uint256 miktar = (bagis * iadeHavuzu) / toplamBagis;
 
         bagislar[msg.sender] = 0;
@@ -198,12 +232,17 @@ contract YardimKampanyasi {
     // Son kilometre: aile kaydı ve teslim
     // ------------------------------------------------------------------
 
-    /// @notice STK bir aileyi kaydeder. Zincire sadece kodun hash'i yazılır,
-    ///         kişisel veri yazılmaz.
-    function aileKaydet(bytes32 kodHash) external sadeceSTK {
-        require(aileler[kodHash].kaydeden == address(0), "Aile zaten kayitli");
-        aileler[kodHash].kaydeden = msg.sender;
-        emit AileKaydedildi(kodHash, msg.sender);
+    /// @notice Her özet tek bir karta ve tek bir ziyarete aittir.
+    function aileKaydet(bytes32 aileId, bytes32[KOD_SAYISI] calldata kodlar) external sadeceSTK {
+        require(aileId != bytes32(0), "Gecersiz aile");
+        require(aileler[aileId].kaydeden == address(0), "Aile zaten kayitli");
+        aileler[aileId].kaydeden = msg.sender;
+        for (uint256 i = 0; i < KOD_SAYISI; i++) {
+            bytes32 h = kodlar[i];
+            require(kodAilesi[h] == bytes32(0), "Kod zaten kayitli");
+            kodAilesi[h] = aileId;
+        }
+        emit AileKaydedildi(aileId, msg.sender);
     }
 
     // ------------------------------------------------------------------
@@ -211,19 +250,19 @@ contract YardimKampanyasi {
     // ------------------------------------------------------------------
 
     /// @notice Sahadaki STK, ailenin tek bir ihtiyacını sisteme girer.
-    function talepOlustur(bytes32 aileHash, Kategori kategori, uint256 adet, uint8 aciliyet)
+    function talepOlustur(bytes32 aileId, Kategori kategori, uint256 adet, uint8 aciliyet)
         external
         sadeceSTK
         returns (uint256 id)
     {
-        id = _talepOlustur(aileHash, kategori, adet, aciliyet);
+        id = _talepOlustur(aileId, kategori, adet, aciliyet);
     }
 
     /// @notice Bir ailenin birden fazla kategorideki ihtiyacını tek işlemde girer
     ///         (ör. aynı anda gıda, battaniye ve hijyen). Listelerden biri hatalıysa
     ///         işlemin tamamı geri alınır.
     function talepleriOlustur(
-        bytes32 aileHash,
+        bytes32 aileId,
         Kategori[] calldata kategoriler,
         uint256[] calldata adetler,
         uint8[] calldata aciliyetler
@@ -235,28 +274,28 @@ contract YardimKampanyasi {
         );
         idler = new uint256[](kategoriler.length);
         for (uint256 i = 0; i < kategoriler.length; i++) {
-            idler[i] = _talepOlustur(aileHash, kategoriler[i], adetler[i], aciliyetler[i]);
+            idler[i] = _talepOlustur(aileId, kategoriler[i], adetler[i], aciliyetler[i]);
         }
     }
 
-    function _talepOlustur(bytes32 aileHash, Kategori kategori, uint256 adet, uint8 aciliyet)
+    function _talepOlustur(bytes32 aileId, Kategori kategori, uint256 adet, uint8 aciliyet)
         private
         returns (uint256 id)
     {
-        require(aileler[aileHash].kaydeden != address(0), "Kayitsiz aile");
+        require(aileler[aileId].kaydeden != address(0), "Kayitsiz aile");
         require(adet > 0, "Adet 0 olamaz");
         require(aciliyet >= 1 && aciliyet <= 3, "Aciliyet 1-3 olmali");
-        require(!acikTalepVar[aileHash][kategori], "Bu kategoride acik talep var");
+        require(!acikTalepVar[aileId][kategori], "Bu kategoride acik talep var");
 
         // 30 gün kuralı kategori bazında: gıda aldıktan sonra battaniye istenebilir,
         // ama 30 gün dolmadan ikinci gıda istenemez
-        uint256 sonTeslim = sonKategoriTeslimi[aileHash][kategori];
+        uint256 sonTeslim = sonKategoriTeslimi[aileId][kategori];
         require(sonTeslim == 0 || block.timestamp >= sonTeslim + BEKLEME_SURESI, "30 gun dolmadi");
 
         id = talepler.length;
         talepler.push(
             Talep({
-                aileHash: aileHash,
+                aileId: aileId,
                 kategori: kategori,
                 adet: adet,
                 aciliyet: aciliyet,
@@ -267,9 +306,9 @@ contract YardimKampanyasi {
             })
         );
 
-        acikTalepVar[aileHash][kategori] = true;
+        acikTalepVar[aileId][kategori] = true;
         bekleyenTalepSayisi[kategori]++;
-        emit TalepOlusturuldu(id, aileHash, kategori, adet, aciliyet, msg.sender);
+        emit TalepOlusturuldu(id, aileId, kategori, adet, aciliyet, msg.sender);
     }
 
     /// @notice Talebi, onu girenden FARKLI bir STK doğrular.
@@ -298,7 +337,7 @@ contract YardimKampanyasi {
         Talep storage t = _bekleyenTalep(id);
         t.durum = TalepDurumu.Reddedildi;
         t.dogrulayan = msg.sender;
-        acikTalepVar[t.aileHash][t.kategori] = false;
+        acikTalepVar[t.aileId][t.kategori] = false;
         bekleyenTalepSayisi[t.kategori]--;
         emit TalepReddedildi(id, msg.sender);
     }
@@ -314,53 +353,46 @@ contract YardimKampanyasi {
     // Teslim
     // ------------------------------------------------------------------
 
-    /// @notice Dağıtım noktasında, aileyi kaydedenden FARKLI bir STK
-    ///         ailenin gösterdiği kodu girer ve teslimi doğrulanmış talebe bağlar.
+    /// @notice Her başarılı çağrı bir ziyaret ve bir kullanılmış kod demektir.
     function teslimOnayla(string calldata kod, uint256 talepId) external sadeceSTK {
-        (bytes32 kodHash, Aile storage aile) = _teslimEdilecekAile(kod);
-        _teslimEt(kodHash, aile, talepId);
+        bytes32 aileId = _ziyaretBaslat(kod, 1);
+        _teslimEt(aileId, talepId);
     }
 
-    /// @notice Aynı aileye ait birden fazla talebi tek seferde teslim eder
-    ///         (ör. gıda, battaniye ve hijyen aynı dağıtımda).
     function teslimleriOnayla(string calldata kod, uint256[] calldata talepIdler) external sadeceSTK {
         require(talepIdler.length > 0, "Talep listesi bos");
-        (bytes32 kodHash, Aile storage aile) = _teslimEdilecekAile(kod);
+        bytes32 aileId = _ziyaretBaslat(kod, talepIdler.length);
         for (uint256 i = 0; i < talepIdler.length; i++) {
-            _teslimEt(kodHash, aile, talepIdler[i]);
+            _teslimEt(aileId, talepIdler[i]);
         }
     }
 
-    function _teslimEdilecekAile(string calldata kod) private view returns (bytes32 kodHash, Aile storage aile) {
-        kodHash = keccak256(abi.encodePacked(kod));
-        aile = aileler[kodHash];
-
-        // 1) Kod kayıtlı mı? (hayalet aile engeli)
-        require(aile.kaydeden != address(0), "Kayitsiz kod");
-
-        // 2) Teslim eden, kaydedenden farklı mı? (tek kurumun hilesi engeli)
+    // Herhangi bir talep başarısız olursa kod, sayaçlar ve olaylar da geri alınır.
+    function _ziyaretBaslat(string calldata kod, uint256 adet) private returns (bytes32 aileId) {
+        bytes32 h = keccak256(bytes(kod));
+        aileId = kodAilesi[h];
+        require(aileId != bytes32(0), "Kayitsiz kod");
+        require(!kodKullanildi[h], "Kod kullanildi");
+        Aile storage aile = aileler[aileId];
         require(aile.kaydeden != msg.sender, "Kaydeden STK teslim edemez");
-    }
-
-    function _teslimEt(bytes32 kodHash, Aile storage aile, uint256 talepId) private {
-        // 3) Talep bu aileye mi ait ve doğrulanmış mı?
-        require(talepId < talepler.length, "Talep yok");
-        Talep storage t = talepler[talepId];
-        require(t.aileHash == kodHash, "Talep bu aileye ait degil");
-        require(t.durum == TalepDurumu.Dogrulandi, "Talep dogrulanmamis");
-
-        // 4) Kayıtları güncelle
-        t.durum = TalepDurumu.Karsilandi;
-        acikTalepVar[kodHash][t.kategori] = false;
-        bekleyenTalepSayisi[t.kategori]--;
-        sonKategoriTeslimi[kodHash][t.kategori] = block.timestamp;
-
+        kodKullanildi[h] = true;
         aile.sonTeslim = block.timestamp;
         aile.teslimSayisi++;
         toplamTeslim++;
+        emit ZiyaretKaydedildi(aileId, h, msg.sender, adet);
+    }
 
-        // 5) Şeffaflık kaydı
-        emit TeslimYapildi(kodHash, msg.sender, talepId, t.kategori);
+    function _teslimEt(bytes32 aileId, uint256 talepId) private {
+        require(talepId < talepler.length, "Talep yok");
+        Talep storage t = talepler[talepId];
+        require(t.aileId == aileId, "Talep bu aileye ait degil");
+        require(t.durum == TalepDurumu.Dogrulandi, "Talep dogrulanmamis");
+        require(t.olusturan != msg.sender, "Olusturan STK teslim edemez");
+        t.durum = TalepDurumu.Karsilandi;
+        acikTalepVar[aileId][t.kategori] = false;
+        bekleyenTalepSayisi[t.kategori]--;
+        sonKategoriTeslimi[aileId][t.kategori] = block.timestamp;
+        emit TeslimYapildi(aileId, msg.sender, talepId, t.kategori);
     }
 
     // ------------------------------------------------------------------

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isAddress, type Address } from "viem";
+import { Simge } from "./components/Simge";
 import { Defter, olayCumlesi, type DefterKaydi } from "./components/Defter";
 import type { EylemSonucu } from "./components/Eylem";
 import { AG, agKontrol, gezginAdres, rolBul, type RolId } from "./lib/chain";
@@ -7,7 +8,9 @@ import { kisa, zaman } from "./lib/bicim";
 import {
   VARSAYILAN_BAGIS,
   VARSAYILAN_SURE_DAKIKA,
-  aileKoduUret,
+  kartUret,
+  kodHash,
+  type AileKarti,
   bakiyeleriOku,
   durumOku,
   islemGonder,
@@ -29,13 +32,14 @@ interface Sozlesme {
 
 interface Kayit {
   sozlesme: Sozlesme | null;
-  aileKodu: string | null;
+  kart: AileKarti | null;
   adim: number;
   hileGoster?: boolean;
 }
 
-const KAYIT_ANAHTARI = `afet-bagis-demo-${AG.tur}-${AG.chain.id}`;
+const KAYIT_ANAHTARI = `afet-bagis-demo-v2-${AG.tur}-${AG.chain.id}`;
 const ADIMLAR = adimlariGetir();
+const ADIM_SIMGELERI = ["cüzdan", "bayrak", "bagis", "koruma", "aile", "liste", "kutu", "takvim", "iade"] as const;
 
 function kayitOku(): Kayit {
   try {
@@ -44,7 +48,7 @@ function kayitOku(): Kayit {
   } catch {
     /* tarayıcı depolaması kullanılamıyorsa baştan başlar */
   }
-  return { sozlesme: null, aileKodu: null, adim: 0 };
+  return { sozlesme: null, kart: null, adim: 0 };
 }
 
 function kayitYaz(v: Kayit) {
@@ -86,9 +90,15 @@ export default function App() {
   const [ilerleme, setIlerleme] = useState<string | null>(null);
   const [adim, setAdim] = useState(Math.min(ilk.current.adim ?? 0, ADIMLAR.length - 1));
   const [hileGoster, setHileGoster] = useState(ilk.current.hileGoster ?? true);
-  const [aileKodu, setAileKodu] = useState(ilk.current.aileKodu ?? aileKoduUret());
-  const [teslimKodu, setTeslimKodu] = useState(aileKodu);
-  const [belge, setBelge] = useState("fatura-2026-0412.pdf");
+  const [kart, setKart] = useState<AileKarti>(() => ilk.current.kart ?? kartUret());
+  const [teslimKodu, setTeslimKodu] = useState(() => kart.kodlar[0]);
+  const kullanilan = new Set(olaylar.filter((o) => o.ad === "ZiyaretKaydedildi" && o.args.aileId === kart.aileId)
+    .map((o) => String(o.args.kodHash)));
+  const kartKayitli = olaylar.some((o) => o.ad === "AileKaydedildi" && o.args.aileId === kart.aileId);
+  const siradakiKod = kart.kodlar.find((k) => !kullanilan.has(kodHash(k))) ?? "";
+  useEffect(() => {
+    if (teslimKodu && kullanilan.has(kodHash(teslimKodu))) setTeslimKodu(siradakiKod);
+  }, [olaylar, kart, teslimKodu, siradakiKod]);
   const [miktarlar, setMiktarlar] = useState({ ayse: VARSAYILAN_BAGIS, mehmet: VARSAYILAN_BAGIS });
   const [talepFormu, setTalepFormu] = useState<TalepFormu>(VARSAYILAN_TALEP_FORMU);
   const [teslimHaric, setTeslimHaric] = useState<number[]>([]);
@@ -127,14 +137,19 @@ export default function App() {
   }, [yenile]);
 
   useEffect(() => {
-    baglan();
+    baglan().catch(() => {
+      setSozlesme(null);
+      setSaltOkunur(false);
+      setHata("Kampanya okunamadı. Ağ bağlantısını ve sözleşme sürümünü kontrol edin.");
+      setAg("hazir");
+    });
   }, [baglan]);
 
   useEffect(() => {
     // Paylaşılan bir kampanyaya bakarken kendi kaydımızın üzerine yazmayalım
-    if (saltOkunur) return;
-    kayitYaz({ sozlesme, aileKodu, adim, hileGoster });
-  }, [sozlesme, aileKodu, adim, hileGoster, saltOkunur]);
+    if (saltOkunur || ag !== "hazir" || (!sozlesme && linktekiSozlesme())) return;
+    kayitYaz({ sozlesme, kart, adim, hileGoster });
+  }, [sozlesme, kart, adim, hileGoster, saltOkunur, ag]);
 
   // ---------------------------------------------------------------- eylemler
   const calistir = useCallback(
@@ -245,15 +260,12 @@ export default function App() {
     setTeslimHaric([]);
     setTalepFormu(VARSAYILAN_TALEP_FORMU);
     setAdim(0);
-    const k = aileKoduUret();
-    setAileKodu(k);
-    setTeslimKodu(k);
-  };
-
-  const yeniKod = () => {
-    const k = aileKoduUret();
-    setAileKodu(k);
-    setTeslimKodu(k);
+    setMiktarlar({ ayse: VARSAYILAN_BAGIS, mehmet: VARSAYILAN_BAGIS });
+    setKopyalandi(false);
+    const yeni = kartUret();
+    setKart(yeni);
+    setTeslimKodu(yeni.kodlar[0]);
+    setHata(null);
   };
 
   const paylasimLinki = sozlesme
@@ -272,12 +284,32 @@ export default function App() {
   };
 
   // ---------------------------------------------------------------- görünüm
+  useEffect(() => {
+    const ol = document.querySelector<HTMLElement>(".ray");
+    const aktifDugme = ol?.querySelector<HTMLButtonElement>('[aria-current="step"]');
+    if (!ol || !aktifDugme) return;
+    const ortala = () => {
+      if (ol.scrollHeight > ol.clientHeight) {
+        const liste = ol.getBoundingClientRect();
+        const secim = aktifDugme.getBoundingClientRect();
+        if (secim.top < liste.top || secim.bottom > liste.bottom) {
+          ol.scrollTop += secim.top - liste.top - (ol.clientHeight - secim.height) / 2;
+        }
+      }
+    };
+    ortala();
+    const gozlem = new ResizeObserver(ortala);
+    gozlem.observe(ol);
+    return () => gozlem.disconnect();
+  }, [adim, ag]);
+
   if (ag !== "hazir") {
     return <AgEkrani durum={ag} tekrarDene={baglan} />;
   }
 
   const baglam: Baglam = {
     durum,
+    olaylar,
     bakiyeler,
     basladi: sozlesme !== null,
     saltOkunur,
@@ -294,10 +326,9 @@ export default function App() {
     zamanSar,
     sureDakika,
     setSureDakika,
-    aileKodu,
-    yeniKod,
-    belge,
-    setBelge,
+    kart,
+    kartKayitli,
+    kullanilan,
     miktarlar,
     setMiktar: (kim, v) => setMiktarlar((m) => ({ ...m, [kim]: v })),
     talepFormu,
@@ -309,40 +340,46 @@ export default function App() {
   };
 
   const aktif = ADIMLAR[adim];
+  const git = (hedef: number) => {
+    setAdim(hedef);
+    window.scrollTo(0, 0);
+    requestAnimationFrame(() => {
+      document.getElementById("icerik")?.focus({ preventScroll: true });
+    });
+  };
+  const bitti = durum && durum.zincirSaati > durum.sonTarih;
+  const durumAdi = !durum ? "Kurulum" : bitti ? "Süre doldu" :
+    !durum.planKesinlesti ? "Taslak" : durum.katilimSayisi === 3 ? "Bağışa açık" : "Katılım bekliyor";
   const sozlesmeLinki = sozlesme ? gezginAdres(sozlesme.adres) : null;
 
   return (
     <div className="sayfa">
       <header className="ust">
         <div className="ust__marka">
-          <h1>Afet bağışı takip</h1>
-          <p>Bağıştan teslimata her adımı zincirde izlenen bir yardım kampanyası</p>
+          <span className="amblem"><Simge ad="isaret" boy={27} /></span>
+          <h1>Afet Bağış Takibi</h1>
         </div>
         <dl className="ust__bilgi">
           <div>
-            <dt>Ağ</dt>
-            <dd>{AG.ad}</dd>
+            <dt className="ekran-okuyucu">Ağ</dt>
+            <dd className="ag-adi"><span className="nokta" />{AG.tur === "yerel" ? "Yerel ağ" : AG.ad}</dd>
           </div>
-          <div>
-            <dt>Zincirin saati</dt>
-            <dd>{durum ? zaman(durum.zincirSaati) : "—"}</dd>
-          </div>
-          <div>
-            <dt>Sözleşme</dt>
+          {durum && <div className="ust__kayit">
+            <dt><Simge ad="saat" boy={16} /><span className="ekran-okuyucu">Blok zamanı</span></dt>
+            <dd title="Blok zamanı">{zaman(durum.zincirSaati)}</dd>
+          </div>}
+          {sozlesme && <div className="ust__kayit">
+            <dt><Simge ad="kod" boy={17} /><span className="ekran-okuyucu">Sözleşme</span></dt>
             <dd>
-              {sozlesme ? (
-                sozlesmeLinki ? (
-                  <a href={sozlesmeLinki} target="_blank" rel="noreferrer">
-                    <code>{kisa(sozlesme.adres)}</code>
-                  </a>
-                ) : (
-                  <code title={sozlesme.adres}>{kisa(sozlesme.adres)}</code>
-                )
+              {sozlesmeLinki ? (
+                <a href={sozlesmeLinki} target="_blank" rel="noreferrer">
+                  <code>{kisa(sozlesme.adres)}</code>
+                </a>
               ) : (
-                "Henüz yüklenmedi"
+                <code title={sozlesme.adres}>{kisa(sozlesme.adres)}</code>
               )}
             </dd>
-          </div>
+          </div>}
         </dl>
         <div className="ust__kontroller">
           {!saltOkunur && (
@@ -354,11 +391,11 @@ export default function App() {
                 onChange={(e) => setHileGoster(e.target.checked)}
               />
               <span className="anahtar__ray" aria-hidden="true" />
-              Hile denemelerini göster
+              Hatalı işlemleri göster
             </label>
           )}
           <button type="button" className="dugme dugme--ikincil" onClick={sifirla} disabled={mesgul !== null}>
-            {saltOkunur ? "Kendi demonu başlat" : "Demoyu sıfırla"}
+            <Simge ad="sifirla" boy={16} />{saltOkunur ? "Kendi demonu başlat" : "Demoyu sıfırla"}
           </button>
         </div>
       </header>
@@ -367,8 +404,8 @@ export default function App() {
         <div className={saltOkunur ? "serit serit--salt" : "serit"}>
           {saltOkunur ? (
             <p>
-              <strong>Salt okunur görünüm.</strong> Sepolia'daki gerçek bir kampanyaya bakıyorsun. İşlemleri sadece
-              kampanyayı başlatan kişi yapabilir; her kaydı Etherscan'de bağımsız olarak doğrulayabilirsin.
+              <strong>Salt okunur görünüm.</strong> Bu tarayıcıda kampanya kayıtlarını inceleyebilirsin.
+              Sepolia işlemlerinin ayrıntıları Etherscan üzerinden görülebilir.
             </p>
           ) : (
             <p>
@@ -383,27 +420,39 @@ export default function App() {
 
       <div className="govde">
         <nav className="ray" aria-label="Senaryo adımları">
+          <p className="ray__ust">Kampanya adımları</p>
+          <div className="ray__konum" aria-hidden="true">
+            {ADIMLAR.map(a => <i key={a.no} className={a.no === aktif.no ? "secili" : ""} />)}
+          </div>
           <ol>
             {ADIMLAR.map((a, i) => (
               <li key={a.kisaAd}>
                 <button
                   type="button"
                   className={i === adim ? "ray__adim ray__adim--aktif" : "ray__adim"}
+                  title={a.kisaAd}
                   aria-current={i === adim ? "step" : undefined}
-                  onClick={() => setAdim(i)}
+                  onClick={() => git(i)}
                 >
-                  <span className="ray__no">{a.no}</span>
-                  <span>{a.kisaAd}</span>
+                  <Simge ad={ADIM_SIMGELERI[a.no]} boy={20} />
+                  <span className="ray__ad">{a.kisaAd}</span>
+                  <span className="ray__no" aria-hidden="true">{a.no}</span>
                 </button>
               </li>
             ))}
           </ol>
         </nav>
 
-        <main className={saltOkunur ? "sahne sahne--salt" : "sahne"}>
-          <p className="sahne__sayac">
-            {aktif.no === 0 ? "Başlamadan önce" : `Adım ${aktif.no} / ${ADIMLAR.filter((a) => a.no > 0).length}`}
-          </p>
+        <main id="icerik" tabIndex={-1} className={saltOkunur ? "sahne sahne--salt" : "sahne"}>
+          <div className="sahne__ust">
+            <p className="sahne__sayac">
+              <Simge ad={ADIM_SIMGELERI[aktif.no]} boy={17} />
+              {aktif.no === 0 ? "Hazırlık" : `Adım ${aktif.no} / ${ADIMLAR.filter((a) => a.no > 0).length}`}
+            </p>
+            <span className={"evre" + (durum && !bitti && durum.katilimSayisi === 3 ? " evre--acik" : "")}>
+              <span className="nokta" />{durumAdi}
+            </span>
+          </div>
           {aktif.baslik && <h2 className="sahne__baslik">{aktif.baslik}</h2>}
           {hata && (
             <p className="not not--hata" role="alert">
@@ -411,7 +460,7 @@ export default function App() {
               {AG.tur === "yerel" && (
                 <>
                   {" "}
-                  Yerel ağın (<code>npx hardhat node</code>) hâlâ çalıştığını kontrol et.
+                  Yerel ağın (<code>127.0.0.1:8545</code>) hâlâ çalıştığını kontrol et.
                 </>
               )}
             </p>
@@ -422,13 +471,13 @@ export default function App() {
               type="button"
               className="dugme dugme--ikincil"
               disabled={adim === 0}
-              onClick={() => setAdim((a) => a - 1)}
+              onClick={() => git(adim - 1)}
             >
-              Önceki adım
+              <Simge ad="geri" boy={16} /> Önceki adım
             </button>
             {adim < ADIMLAR.length - 1 && (
-              <button type="button" className="dugme dugme--ileri" onClick={() => setAdim((a) => a + 1)}>
-                Sonraki adım: {ADIMLAR[adim + 1].kisaAd}
+              <button type="button" className="dugme dugme--ileri" onClick={() => git(adim + 1)}>
+                Sonraki adım <Simge ad="ileri" boy={16} />
               </button>
             )}
           </div>
@@ -448,16 +497,15 @@ export default function App() {
 function AgEkrani({ durum, tekrarDene }: { durum: "kontrol" | "yok"; tekrarDene: () => void }) {
   return (
     <div className="ag-ekrani">
-      <h1>Afet bağışı takip</h1>
+      <span className="amblem"><Simge ad="isaret" boy={30} /></span>
+      <h1>Afet Bağış Takibi</h1>
       {durum === "kontrol" ? (
-        <p>{AG.ad} ağına bağlanılıyor…</p>
+        <p>{AG.tur === "yerel" ? "Yerel ağa bağlanılıyor…" : "Sepolia ağına bağlanılıyor…"}</p>
       ) : AG.tur === "yerel" ? (
         <>
           <p>
-            Yerel blokzinciri çalışmıyor. Proje klasöründe ayrı bir terminal aç ve şu komutu çalıştır, sonra tekrar
-            dene:
+            Yerel ağa ulaşılamadı. Anvil veya Hardhat düğümünün 127.0.0.1 adresinde 8545 numaralı bağlantı noktasını kullandığını kontrol et.
           </p>
-          <pre>npx hardhat node</pre>
           <button type="button" className="dugme" onClick={tekrarDene}>
             Tekrar dene
           </button>

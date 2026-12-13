@@ -1,91 +1,56 @@
-# Afet bağışı takip: canlı demo sitesi
+# Afet bağışı takip demo sitesi
 
-Sözleşmenin her adımını açıklayan ve işlemleri gerçekten zincire gönderen demo.
-İki ağda çalışır:
-
-| Ağ | Ne için | Komut |
-|---|---|---|
-| Yerel Hardhat ağı | Sunumda hızlı ve internetsiz demo, zaman ileri sarılabilir | `npm run dev` |
-| Sepolia test ağı | Herkesin açabileceği link, Etherscan'de doğrulanabilen işlemler | `npm run dev:sepolia` |
-
-Üst menüdeki **Hile denemelerini göster** anahtarı kırmızı saldırı denemelerini gösterir ya da gizler.
-
----
+Yerel ağı sunum sırasında kullanabilirsin. Sepolia'da ise kampanya bağlantısını paylaşabilir ve işlemleri Etherscan'de görebilirsin.
 
 ## 1. Yerel ağda çalıştırma
 
-İki terminal gerekiyor, ikisi de proje kök klasöründe (`afet-bagis-takip`).
+[Kurulumu](../README.md#kurulum) tamamladıktan sonra proje kökünde iki terminal aç.
 
-**Terminal 1: yerel blokzinciri** (açık kalmalı, kapatırsan zincir silinir)
+İlk terminalde yerel ağı başlat ve açık bırak.
 
-```powershell
-npx hardhat build
+```sh
 npx hardhat node
 ```
 
-**Terminal 2: site**
+İstersen aynı adreste Anvil de kullanabilirsin. Bu durumda ilk terminalde yalnızca şu komutu çalıştır.
 
-```powershell
+```sh
+anvil --host 127.0.0.1 --port 8545 --chain-id 31337 --hardfork osaka
+```
+
+İkinci terminalde siteyi başlat.
+
+```sh
 cd web
-npm install        # sadece ilk seferde
 npm run dev
 ```
 
-Terminalde çıkan adresi (genelde http://localhost:5173) tarayıcıda aç.
+Terminalde çıkan adresi tarayıcıda aç. Sol menüdeki adımları sırayla izleyebilirsin.
 
-- "Demoyu sıfırla" yeni bir sözleşme yükler. Zincirin saati ve bakiyeler ancak
-  Terminal 1'deki `npx hardhat node` yeniden başlatılınca sıfırlanır.
-- Yerel modda Hardhat'in herkesçe bilinen test anahtarları kullanılır; bunlar
-  sadece yerel ağ içindir.
+- **Aşamayı onayla** adımında aynı dosyayı farklı bir adla seçsen de özet değişmez. İki farklı içeriğe verilen oylar bir araya gelmez.
+- **Teslim et** adımında birden fazla talep seçsen de karttan tek kod kullanılır.
+- **30 gün kuralı** adımında zamanı ileri sarıp aynı kategoride yeniden talep açabilirsin.
+- **Kapanış ve iade** adımında kampanya süresini bitirip iki bağışçının paylarını kontrol edebilirsin.
+
+**Hatalı işlemleri göster** seçeneğiyle aynı STK'nın ikinci kez oy vermesi gibi durumları deneyebilirsin. **Demoyu sıfırla** kampanyayı ekrandan kaldırır. Yerel ağın saatini ve hesap bakiyelerini sıfırlamak için ağ sürecini yeniden başlat.
 
 ## 2. Sepolia'da çalıştırma
 
-Sözleşmeyi yüklemek daha ucuz olsun diye önce optimize edilmiş derleme yap
-(proje kök klasöründe):
+Proje kökünden çalıştır.
 
-```powershell
-npx hardhat build --build-profile production
-```
-
-Sonra:
-
-```powershell
+```sh
 cd web
 npm run dev:sepolia
 ```
 
-Site "Hazırlık" adımıyla açılır:
+1. **Hazırlık** ekranında yönetici adresini kopyala. Ekrandaki bağlantıdan bu adrese Sepolia test ETH'si iste.
+2. **Bakiyeleri yenile** düğmesine bas. Bakiye geldiğinde **Rollere test ETH dağıt** seçeneğini kullan.
+3. **Kampanyayı kur** adımında süreyi seç. Varsayılan süre 20 dakika. Kurulumdan sonra **Linki kopyala** ile kampanyayı salt okunur olarak paylaşabilirsin.
 
-1. Site bu tarayıcı için 7 geçici cüzdan üretir (anahtarlar sadece bu tarayıcıda saklanır).
-2. Yönetici adresini kopyala, [Google Cloud Sepolia faucet](https://cloud.google.com/application/web3/faucet/ethereum/sepolia)
-   sayfasından bu adrese test ETH'si al (en az 0,05 ETH önerilir).
-3. "Bakiyeleri yenile", ardından "Rollere test ETH dağıt".
-4. "Kampanyayı kur" adımında süreyi seç (varsayılan 20 dakika) ve başlat.
+Sepolia'da zamanı ileri alamazsın. İade için kampanya süresinin, aynı kategoride yeni talep için teslimden sonra 30 günün geçmesi gerekir.
 
-Sepolia'da her işlem 10–20 saniye sürer. Zaman ileri sarılamadığı için:
-- 30 gün kuralının sadece **reddetme** tarafı canlı gösterilir; izin verme tarafını
-  otomatik testler ve yerel demo gösterir.
-- İade adımında geri sayım vardır; süre dolunca iade düğmeleri çalışır.
+Site yedi deneme cüzdanının anahtarlarını bu tarayıcıda saklar. Yalnızca test ETH'si ve örnek veriler kullan. Teslim kodu işlem verisinde görülebilir.
 
-**Paylaşma:** Kampanya başladıktan sonra üstte "Linki kopyala" çıkar. Linki açan
-herkes kampanyayı salt okunur görür ve her işlemi Etherscan'de doğrulayabilir.
+## 3. Siteyi derleme
 
-RPC sorun çıkarırsa `web/.env.sepolia` dosyasında `VITE_RPC_URL` ile başka bir
-ücretsiz adres deneyebilirsin.
-
-## 3. GitHub Pages'te yayınlama (isteğe bağlı)
-
-Proje GitHub'a yüklü olmalı. `web` klasöründe:
-
-```powershell
-npm run yayinla
-```
-
-Bu komut siteyi Sepolia için derler ve `gh-pages` dalına gönderir. Ardından
-GitHub'da repo → **Settings → Pages** → Source: "Deploy from a branch", Branch:
-`gh-pages` seç. Birkaç dakika sonra site
-`https://<kullanici-adin>.github.io/afet-bagis-takip/` adresinde açılır.
-(Ücretsiz hesapta GitHub Pages için repo herkese açık olmalı.)
-
-Yayındaki site de aynı şekilde çalışır: ziyaretçi kendi geçici cüzdanlarıyla
-kendi demosunu yapabilir ya da paylaştığın linkle senin kampanyana salt okunur bakabilir.
+`web` klasöründe `npm run build:sepolia` komutu siteyi `dist` klasörüne derler. Bu komut sözleşme dağıtmaz. GitHub Pages kullanıyorsan `npm run yayinla` derleme sonucunu `gh-pages` dalına gönderir.

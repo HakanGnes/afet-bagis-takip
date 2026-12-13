@@ -1,5 +1,6 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { parseEther } from "viem";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { parseEther, type Hash } from "viem";
+import { Simge } from "./components/Simge";
 import { Eylem, type EylemSonucu } from "./components/Eylem";
 import { AG, ROLLER, adres, gezginAdres, type RolId } from "./lib/chain";
 import { eth, kisa } from "./lib/bicim";
@@ -13,7 +14,9 @@ import {
   kanitHash,
   kodHash,
   tahminiZincirSaati,
+  type AileKarti,
   type Durum,
+  type ZincirOlayi,
 } from "./lib/kampanya";
 
 /** Talep formunda her kategori için bir satır */
@@ -36,6 +39,7 @@ export const VARSAYILAN_TALEP_FORMU: TalepFormu = [
 
 export interface Baglam {
   durum: Durum | null;
+  olaylar: ZincirOlayi[];
   bakiyeler: Record<RolId, bigint> | null;
   basladi: boolean;
   saltOkunur: boolean;
@@ -50,10 +54,9 @@ export interface Baglam {
   zamanSar: (id: string, saniye: number) => void;
   sureDakika: number;
   setSureDakika: (v: number) => void;
-  aileKodu: string;
-  yeniKod: () => void;
-  belge: string;
-  setBelge: (v: string) => void;
+  kart: AileKarti;
+  kartKayitli: boolean;
+  kullanilan: Set<string>;
   miktarlar: Record<"ayse" | "mehmet", string>;
   setMiktar: (kim: "ayse" | "mehmet", v: string) => void;
   talepFormu: TalepFormu;
@@ -73,8 +76,7 @@ export interface Adim {
   icerik: (b: Baglam) => ReactNode;
 }
 
-const SAHTE_BELGE = "sahte-fatura.pdf";
-const UYDURMA_KOD = "HYL-0000-0000";
+const UYDURMA_KOD = "XXXX-XXXX-XXXX-XXXX";
 const GUN = 24 * 60 * 60;
 
 function E(b: Baglam, p: Omit<Parameters<typeof Eylem>[0], "sonuc" | "mesgul">) {
@@ -106,9 +108,7 @@ function miktarOku(v: string): bigint | null {
 function ailedenTalepler(b: Baglam) {
   if (!b.durum) return [];
   if (b.saltOkunur) return b.durum.talepler; // paylaşılan kampanyada aile kodunu bilmiyoruz
-  if (!b.aileKodu) return [];
-  const h = kodHash(b.aileKodu).toLowerCase();
-  return b.durum.talepler.filter((t) => t.aileHash.toLowerCase() === h);
+  return b.durum.talepler.filter((t) => t.aileId.toLowerCase() === b.kart.aileId.toLowerCase());
 }
 
 function sonTalep(b: Baglam, durum: number) {
@@ -132,22 +132,152 @@ function BaslamadiNotu({ b }: { b: Baglam }) {
 function Neden({ children }: { children: ReactNode }) {
   return (
     <div className="neden">
-      <h3>Neden önemli?</h3>
+      <h3><Simge ad="bilgi" boy={16} /> Neden önemli?</h3>
       {children}
     </div>
   );
 }
 
-function Hileler({ b, children, baslik = "Hileyi dene" }: { b: Baglam; children: ReactNode; baslik?: string }) {
+function Hileler({ b, children, baslik = "Hatalı işlem denemeleri" }: { b: Baglam; children: ReactNode; baslik?: string }) {
   if (!b.hileGoster || b.saltOkunur) return null;
   return (
     <section className="hileler">
       <h3>{baslik}</h3>
       <p className="hileler__giris">
-        Bu denemelerin her birini sözleşmenin kendisi durduruyor. Sonucu kırmızı damgada gör.
+        Her denemenin sonucunu düğmenin altında görebilirsin.
       </p>
       {children}
     </section>
+  );
+}
+
+function DosyaSec({ etiket, degistir, kilitli, ozet }: {
+  etiket: string;
+  degistir: (hash: Hash | null) => void;
+  kilitli: boolean;
+  ozet: Hash | null;
+}) {
+  const sira = useRef(0);
+  const [mesaj, setMesaj] = useState("");
+  const [ad, setAd] = useState("");
+  const [kopya, setKopya] = useState("");
+  async function oku(dosya?: File) {
+    const id = ++sira.current;
+    setAd(dosya?.name ?? "");
+    setKopya("");
+    degistir(null);
+    if (!dosya) { setMesaj(""); return; }
+    if (!dosya.size) { setMesaj("Boş dosya seçilemez."); return; }
+    setMesaj("İçerik okunuyor…");
+    try {
+      const hash = await kanitHash(dosya);
+      if (id !== sira.current) return;
+      degistir(hash);
+      setMesaj("");
+    } catch {
+      if (id === sira.current) setMesaj("Dosya okunamadı. Yeniden seçin.");
+    }
+  }
+  async function kopyala() {
+    if (!ozet) return;
+    const id = sira.current;
+    try {
+      await navigator.clipboard.writeText(ozet);
+      if (id === sira.current) setKopya("Kopyalandı");
+    } catch {
+      if (id === sira.current) setKopya("Tam özeti seçip kopyalayabilirsin.");
+    }
+  }
+  return (
+    <div className="dosya">
+      <label className="dosya__sec">
+        <input type="file" aria-label={etiket} disabled={kilitli} onChange={(e) => void oku(e.target.files?.[0])} />
+        <span className="dosya__ikon"><Simge ad={ad ? "belge" : "yukle"} boy={23} /></span>
+        <span className="dosya__isim"><span>{etiket}</span><strong>{ad || "Dosya seçilmedi"}</strong></span>
+        <span className="dosya__buton">{ad ? "Değiştir" : "Dosya seç"}</span>
+      </label>
+      {mesaj && <span className="dosya__mesaj" role="status">{mesaj}</span>}
+      {ozet && <div className="hash">
+        <span>Keccak-256</span>
+        <code title={ozet}>{kisa(ozet, 14, 10)}</code>
+        <button type="button" onClick={kopyala} aria-label="Tam özeti kopyala" title="Tam özeti kopyala">
+          <Simge ad={kopya === "Kopyalandı" ? "dogru" : "kopyala"} boy={16} />
+        </button>
+        {kopya && <span role="status">{kopya}</span>}
+        {kopya && kopya !== "Kopyalandı" && <code className="tam-ozet">{ozet}</code>}
+      </div>}
+    </div>
+  );
+}
+
+function KanitAdimi({ b }: { b: Baglam }) {
+  const [asil, setAsil] = useState<Hash | null>(null);
+  const [farkli, setFarkli] = useState<Hash | null>(null);
+  const asama = b.durum?.asamalar[0];
+  const tutar = eth(asama?.tutar ?? ASAMALAR[0].tutar);
+  const kapali = b.durum?.katilimSayisi !== 3 || b.durum.zincirSaati > b.durum.sonTarih || !!asama?.tamamlandi;
+  const kilitli = b.mesgul !== null || kapali;
+  const oylar = b.olaylar.filter((e) => e.ad === "AsamaOnaylandi" && Number(e.args.id) === 0);
+  const oy = (rol: RolId) => oylar.find((e) => String(e.args.stk).toLowerCase() === adres(rol).toLowerCase());
+  const oyA = oy("stkA"), oyB = oy("stkB"), oyC = oy("stkC");
+  const onay = (rol: "stkA" | "stkB", id: string, verilmis: typeof oyA) => {
+    const onceki = verilmis ? String(verilmis.args.kanitHash) : null;
+    const eslesme = !!asil && oylar.some(e => e.args.kanitHash === asil);
+    return E(b, {
+      id, rol, kayitli: !!verilmis,
+      etiket: verilmis ? "Oy verildi" : eslesme ? "Aynı faturayı onayla" : "Faturayı onayla",
+      devreDisi: !asil || kapali,
+      ipucu: onceki ? `Kaydedilen özet ${kisa(onceki, 10, 6)}` : undefined,
+      onClick: () => asil && b.calistir(id, rol, "onayla", [0n, asil]),
+    });
+  };
+  return (
+    <>
+      <BaslamadiNotu b={b} />
+      <p className="giris">
+        İlk aşamada <strong>{tutar}</strong> ödeme için iki farklı STK aynı dosya özetini onaylamalı. Dosya tarayıcıda kalır. Sözleşmeye aşama numarası ve özet gönderilir.
+      </p>
+      {!b.saltOkunur && <>
+        <DosyaSec etiket="Fatura dosyası" degistir={setAsil} kilitli={kilitli} ozet={asil} />
+        {asil && oylar.length > 0 && !oylar.some(e => e.args.kanitHash === asil) && !asama?.tamamlandi &&
+          <p className="not not--uyari">Seçili dosyanın özeti önceki oylarla eşleşmiyor. Bu dosyaya verilen oy ayrı sayılır.</p>}
+        <div className="onaylar">
+          <h3>Kurum onayları</h3>
+          {onay("stkA", "onay-a", oyA)}
+          {onay("stkB", "onay-b", oyB)}
+        </div>
+        {asama?.tamamlandi && <p className="not odendi" role="status">İlk aşama tamamlandı. Tedarikçiye {tutar} ödendi.</p>}
+        {b.basladi && !kapali && !asil && <p className="not">Oy vermek için örnek bir fatura dosyası seç.</p>}
+        {b.basladi && b.durum && b.durum.katilimSayisi < 3 && <p className="not not--uyari">Oylama için üç STK da plana katılmalı.</p>}
+      </>}
+      {oyC && <p className="not">Dayanışma Platformu <code>{kisa(String(oyC.args.kanitHash), 10, 6)}</code> özetine oy verdi.
+        {asil && oyC.args.kanitHash !== asil && " Bu oy seçili faturanın özetiyle eşleşmiyor."}</p>}
+      <Hileler b={b}>
+        {E(b, {
+          id: "hile-onay-yonetici", rol: "yonetici", etiket: "Ödemeyi kendin onaylamaya çalış",
+          hile: true, devreDisi: !asil || kapali,
+          onClick: () => asil && b.calistir("hile-onay-yonetici", "yonetici", "onayla", [0n, asil]),
+        })}
+        <DosyaSec etiket="Karşılaştırma dosyası" degistir={setFarkli} kilitli={kilitli} ozet={farkli} />
+        {asil && farkli === asil && <p className="not">İçerikler aynı. İçeriği farklı bir dosya seç.</p>}
+        {E(b, {
+          id: "hile-onay-sahte", rol: "stkC", hile: true, kayitli: !!oyC,
+          etiket: oyC ? "Oy verildi" : "Farklı dosyaya oy ver",
+          devreDisi: kapali || !asil || !farkli || asil === farkli,
+          ipucu: oyC ? undefined : "Bu işlem üçüncü STK’nın oyunu kullanır. Farklı özetlere verilen iki oy ödeme için yeterli olmaz.",
+          onClick: () => farkli && asil && farkli !== asil && b.calistir("hile-onay-sahte", "stkC", "onayla", [0n, farkli]),
+        })}
+        {E(b, {
+          id: "hile-onay-tekrar", rol: "stkA", etiket: "İkinci kez onaylamaya çalış",
+          hile: true, devreDisi: !asil || !oyA || kapali,
+          onClick: () => asil && b.calistir("hile-onay-tekrar", "stkA", "onayla", [0n, asil]),
+        })}
+      </Hileler>
+      <Neden>
+        <p>İlk oy diğer STK’ların hangi özete oy vereceğini belirlemez. Belgenin gerçekliğini STK’lar değerlendirir.
+        Sözleşme her özet için oyları ayrı sayar.</p>
+      </Neden>
+    </>
   );
 }
 
@@ -167,10 +297,10 @@ function GeriSayim({ durum }: { durum: Durum }) {
           <span className="geri-sayim__sayi">
             {dk}:{String(sn).padStart(2, "0")}
           </span>
-          <span>kampanyanın bitmesine kalan süre. Bitince iade düğmeleri çalışır.</span>
+          <span>kampanyanın bitmesine kalan süre. İade için zincirde sürenin dolması beklenir.</span>
         </>
       ) : (
-        <span>Kampanya süresi doldu. İade alınabilir.</span>
+        <span>{durum.zincirSaati > durum.sonTarih ? "Kampanya süresi doldu." : "Tahmini süre doldu. İade hakkı işlem sırasındaki blok zamanına bağlıdır."}</span>
       )}
     </div>
   );
@@ -179,7 +309,7 @@ function GeriSayim({ durum }: { durum: Durum }) {
 const HAZIRLIK: Adim = {
   no: 0,
   kisaAd: "Hazırlık",
-  baslik: "",
+  baslik: "Hesapları hazırla",
   icerik: (b) => {
     const y = adres("yonetici");
     const yb = b.bakiyeler?.yonetici ?? 0n;
@@ -282,32 +412,25 @@ const ADIMLAR: Adim[] = [
     baslik: "Kampanyayı kur",
     icerik: (b) => (
       <>
-        <p className="giris">
-          Depremden etkilenen bir konteyner kent için battaniye kampanyası açıyoruz. Bağışlar hiçbir kişinin ya da
-          kurumun hesabına gitmiyor: bir akıllı sözleşmede bekliyor ve sadece kurallar sağlandığında hareket ediyor.
-        </p>
-        <h3 className="ara-baslik">Senaryodaki roller</h3>
-        <ul className="roller">
-          {ROLLER.map((r) => (
-            <li key={r.id}>
-              <span className={`rol rol--${r.tur === "STK" ? "stk" : r.id}`}>{r.ad}</span>
-              <span className="roller__tur">{r.tur}</span>
-              <span className="roller__aciklama">{r.aciklama}</span>
-            </li>
-          ))}
-        </ul>
-        <h3 className="ara-baslik">Kampanyanın aşamaları</h3>
-        <ol className="duz-liste">
-          {ASAMALAR.map((a) => (
+        <div className="hedef">
+          <p>Konteyner kentteki aileler için</p>
+          <strong>500 battaniye</strong>
+          {AG.zamanSarilabilir && <span><Simge ad="takvim" boy={16} /> 90 günlük kampanya</span>}
+        </div>
+        <h3 className="ara-baslik plan-baslik">Harcama planı</h3>
+        <ol className="plan-liste">
+          {(b.durum?.asamalar.length ? b.durum.asamalar : ASAMALAR).map((a, i) => (
             <li key={a.aciklama}>
-              {a.aciklama}: {eth(a.tutar)}
+              <span><Simge ad={i ? "kamyon" : "kutu"} boy={21} /></span>
+              {a.aciklama}
+              <strong>{eth(a.tutar)}</strong>
             </li>
           ))}
         </ol>
         {AG.zamanSarilabilir ? (
-          <p>
-            Kampanya 90 gün sürüyor. Her aşamanın parası, üç STK'dan ikisi aynı kanıtı onayladığında tedarikçiye
-            ödeniyor.
+          <p className="plan-notu">
+            <Simge ad="koruma" boy={19} />
+            Her aşamada üç STK’dan ikisi aynı belgeyi onayladığında sözleşme, kasadaki bakiyeden tedarikçiye ödeme yapar.
           </p>
         ) : (
           <>
@@ -331,28 +454,53 @@ const ADIMLAR: Adim[] = [
         {E(b, {
           id: "kur",
           rol: "yonetici",
-          etiket: b.basladi ? "Kampanya başlatıldı" : "Kampanyayı başlat",
+          etiket: b.basladi ? "Taslak oluşturuldu" : "İki aşamalı taslağı oluştur", kayitli: b.basladi,
           onClick: b.kampanyaBaslat,
           devreDisi: b.basladi || (AG.tur === "sepolia" && (b.bakiyeler?.yonetici ?? 0n) === 0n),
           ipucu:
             AG.tur === "sepolia" && !b.basladi && (b.bakiyeler?.yonetici ?? 0n) === 0n
               ? "Yönetici cüzdanında test ETH'si yok. Önce hazırlık adımını tamamla."
               : AG.tur === "sepolia" && !b.basladi
-                ? "Sözleşme yükleme ve iki aşama ekleme Sepolia'da yaklaşık 30–45 saniye sürer."
+                ? "Sözleşme ve iki aşama için üç işlem gönderilir."
                 : undefined,
         })}
-        {b.basladi && (
-          <p className="not">
-            Sözleşme {AG.tur === "yerel" ? "yerel ağa" : "Sepolia'ya"} yüklendi ve iki aşama eklendi. Sağdaki defter
-            artık zinciri canlı okuyor. Baştan başlamak için üst menüdeki <strong>Demoyu sıfırla</strong> düğmesini
-            kullan.
-          </p>
+        {b.basladi && b.durum && (
+          <>
+            <h3 className="ara-baslik">Plan ve katılım</h3>
+            <p className="not" role="status">
+              {b.durum.zincirSaati > b.durum.sonTarih ? "Kampanya süresi doldu."
+               : !b.durum.planKesinlesti ? "Taslak. Aşamaları kontrol edip planı kesinleştir."
+               : b.durum.katilimSayisi === 3 ? "Üç STK da kabul etti. Kampanya bağışa açık."
+               : `Plan kesinleşti. STK katılımı ${b.durum.katilimSayisi}/3.`}
+            </p>
+            {E(b, {
+              id: "plan", rol: "yonetici", etiket: b.durum.planKesinlesti ? "Plan kesinleşti" : "Planı kesinleştir", kayitli: b.durum.planKesinlesti,
+              devreDisi: b.durum.planKesinlesti || b.durum.zincirSaati > b.durum.sonTarih,
+              ipucu: "Bu işlemden sonra yeni aşama eklenemez.",
+              onClick: () => b.calistir("plan", "yonetici", "planiKesinlestir"),
+            })}
+            {(["stkA", "stkB", "stkC"] as const).map((rol) => E(b, {
+              id: "katil-" + rol, rol, kayitli: b.durum?.katilan[rol],
+              etiket: b.durum?.katilan[rol] ? "Katılım kabul edildi" : "Katılımı kabul et",
+              devreDisi: !b.durum?.planKesinlesti || b.durum.katilan[rol] || b.durum.zincirSaati > b.durum.sonTarih,
+              onClick: () => b.calistir("katil-" + rol, rol, "katilimiKabulEt"),
+            }))}
+          </>
         )}
+        <details className="ekip">
+          <summary><Simge ad="aile" boy={20} />Kampanya ekibi ve bağışçılar <span>{ROLLER.length}</span><Simge ad="yukari" boy={17} /></summary>
+          <ul className="roller">
+            {ROLLER.map((r) => (
+              <li key={r.id}>
+                <span className={`rol rol--${r.tur === "STK" ? "stk" : r.id}`}><Simge ad={r.tur === "STK" || r.tur === "Tedarikçi" ? "bina" : "kisi"} boy={16} /> {r.ad}</span>
+                <span className="roller__tur">{r.tur}</span>
+                <span className="roller__aciklama">{r.aciklama}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
         <Neden>
-          <p>
-            Yönetici kampanyayı açabiliyor ama parayı çekecek bir fonksiyonu yok. Sözleşmenin kodu herkese açık olduğu
-            için bu kural herkes tarafından doğrulanabilir.
-          </p>
+          <p>Yönetici kampanyayı kurar ve planı kesinleştirir. Kasadan doğrudan para çekemez.</p>
         </Neden>
       </>
     ),
@@ -365,12 +513,14 @@ const ADIMLAR: Adim[] = [
     icerik: (b) => {
       const ayse = miktarOku(b.miktarlar.ayse);
       const mehmet = miktarOku(b.miktarlar.mehmet);
+      const kapali = !b.durum || b.durum.katilimSayisi !== 3 || b.durum.zincirSaati > b.durum.sonTarih;
       return (
         <>
           <BaslamadiNotu b={b} />
           <p className="giris">
             Ayşe ve Mehmet kampanyaya bağış yapıyor. Her bağış, bağışçının adresi ve miktarıyla zincire kaydediliyor.
           </p>
+          {kapali && b.basladi && <p className="not">Bağış için üç STK’nın kabulü ve devam eden bir kampanya gerekir.</p>}
           <div className="alanlar">
             <label>
               Ayşe'nin bağışı (ETH)
@@ -394,21 +544,21 @@ const ADIMLAR: Adim[] = [
             rol: "bagisciAyse",
             etiket: "Bağış yap",
             onClick: () => b.calistir("bagis-ayse", "bagisciAyse", "bagisYap", [], ayse ?? 0n),
-            devreDisi: ayse === null,
+            devreDisi: kapali || ayse === null,
           })}
           {E(b, {
             id: "bagis-mehmet",
             rol: "bagisciMehmet",
             etiket: "Bağış yap",
             onClick: () => b.calistir("bagis-mehmet", "bagisciMehmet", "bagisYap", [], mehmet ?? 0n),
-            devreDisi: mehmet === null,
+            devreDisi: kapali || mehmet === null,
           })}
           <Hileler b={b}>
             {E(b, {
               id: "hile-bagis-sifir",
               rol: "bagisciAyse",
               etiket: "0 ETH bağışlamaya çalış",
-              hile: true,
+              hile: true, devreDisi: kapali,
               onClick: () => b.calistir("hile-bagis-sifir", "bagisciAyse", "bagisYap", [], 0n),
             })}
           </Hileler>
@@ -427,70 +577,7 @@ const ADIMLAR: Adim[] = [
     no: 3,
     kisaAd: "Aşamayı onayla",
     baslik: "Aşamayı onayla",
-    icerik: (b) => {
-      const h = kanitHash(b.belge);
-      return (
-        <>
-          <BaslamadiNotu b={b} />
-          <p className="giris">
-            Tedarikçi 500 battaniyeyi teslim etti ve faturasını kesti. Faturanın kendisi zincire yazılmıyor; sadece
-            parmak izi (hash) yazılıyor. Belgenin tek harfi değişse parmak izi tamamen değişir.
-          </p>
-          <label className="alan-tek">
-            Fatura dosyasının adı
-            <input value={b.belge} onChange={(e) => b.setBelge(e.target.value)} />
-          </label>
-          <p className="hash">
-            Zincire yazılacak parmak izi <code>{kisa(h, 14, 10)}</code>
-          </p>
-          {E(b, {
-            id: "onay-a",
-            rol: "stkA",
-            etiket: "Faturayı onayla",
-            ipucu: "Tek onay yetmez: bu adımdan sonra para hâlâ kasada.",
-            onClick: () => b.calistir("onay-a", "stkA", "onayla", [0n, h]),
-          })}
-          {E(b, {
-            id: "onay-b",
-            rol: "stkB",
-            etiket: "Aynı faturayı onayla",
-            ipucu: "İkinci onayla eşik doluyor ve 1 ETH otomatik olarak tedarikçiye gidiyor.",
-            onClick: () => b.calistir("onay-b", "stkB", "onayla", [0n, h]),
-          })}
-          <Hileler b={b}>
-            {E(b, {
-              id: "hile-onay-yonetici",
-              rol: "yonetici",
-              etiket: "Ödemeyi kendin onaylamaya çalış",
-              hile: true,
-              onClick: () => b.calistir("hile-onay-yonetici", "yonetici", "onayla", [0n, h]),
-            })}
-            {E(b, {
-              id: "hile-onay-sahte",
-              rol: "stkC",
-              etiket: "Sahte faturayı onaylamaya çalış",
-              hile: true,
-              ipucu: "Umut Derneği onayladıktan sonra, Anadolu Yardım Vakfı onaylamadan önce dene.",
-              onClick: () => b.calistir("hile-onay-sahte", "stkC", "onayla", [0n, kanitHash(SAHTE_BELGE)]),
-            })}
-            {E(b, {
-              id: "hile-onay-tekrar",
-              rol: "stkA",
-              etiket: "İkinci kez onaylamaya çalış",
-              hile: true,
-              ipucu: "Umut Derneği'nin tek başına eşiği doldurmasını dener.",
-              onClick: () => b.calistir("hile-onay-tekrar", "stkA", "onayla", [0n, h]),
-            })}
-          </Hileler>
-          <Neden>
-            <p>
-              Para ancak iki bağımsız kurum aynı belgeyi onaylarsa çıkıyor. Tek bir kurumun ya da yöneticinin sahte
-              fatura ile para çekmesi mümkün değil; bunun için en az iki kurumun anlaşması gerekir.
-            </p>
-          </Neden>
-        </>
-      );
-    },
+    icerik: (b) => <KanitAdimi b={b} />,
   },
   // -------------------------------------------------------------------------
   {
@@ -501,39 +588,41 @@ const ADIMLAR: Adim[] = [
       <>
         <BaslamadiNotu b={b} />
         <p className="giris">
-          Umut Derneği konteyner kentte bir aileyle görüşüyor ve aileye rastgele bir kod veriyor. Ailenin adı, kimlik
-          numarası ya da adresi zincire hiç yazılmıyor.
+          Umut Derneği aileye rastgele bir kimlik ve sekiz tek kullanımlık kod verir.
+          Kayıt sırasında zincire aile kimliği ile kodların özetleri gönderilir.
         </p>
-        <div className="kod-karti" aria-label="Aileye verilen kart">
-          <span className="kod-karti__etiket">Aileye verilen kart</span>
-          <span className="kod-karti__kod">{b.aileKodu}</span>
-          <span className="kod-karti__alt">Teslimatta bu kodu gösterin</span>
-        </div>
-        <p className="hash">
-          Zincire yazılan <code>{kisa(kodHash(b.aileKodu), 14, 10)}</code>
-        </p>
-        <button type="button" className="dugme dugme--ikincil" onClick={b.yeniKod} disabled={b.mesgul !== null}>
-          Yeni kod üret
-        </button>
+        {!b.saltOkunur && (
+          <div className="kod-karti" aria-label="Aileye verilen kart">
+            <span className="kod-karti__etiket">Aile {kisa(b.kart.aileId)} · {b.kart.kodlar.length - b.kullanilan.size} kod kaldı</span>
+            {b.kart.kodlar.map((kod, i) => (
+              <div key={kod} className="kart-satir">
+                <span>{i + 1}</span>
+                {b.kullanilan.has(kodHash(kod)) ? <del aria-label="Kullanıldı">{kod}</del> : <code>{kod}</code>}
+              </div>
+            ))}
+            <span className="kod-karti__alt">Her ziyarette yalnızca bir kullanılmamış kod gösterin.</span>
+          </div>
+        )}
         {E(b, {
           id: "aile-kaydet",
           rol: "stkA",
-          etiket: "Aileyi kaydet",
-          onClick: () => b.calistir("aile-kaydet", "stkA", "aileKaydet", [kodHash(b.aileKodu)]),
+          etiket: b.kartKayitli ? "Aile kaydedildi" : "Aileyi kaydet", kayitli: b.kartKayitli,
+          devreDisi: b.kartKayitli,
+          onClick: () => b.calistir("aile-kaydet", "stkA", "aileKaydet", [b.kart.aileId, b.kart.kodlar.map(kodHash)]),
         })}
         <Hileler b={b}>
           {E(b, {
             id: "hile-aile-tekrar",
             rol: "stkB",
-            etiket: "Aynı kodu tekrar kaydetmeye çalış",
-            hile: true,
-            onClick: () => b.calistir("hile-aile-tekrar", "stkB", "aileKaydet", [kodHash(b.aileKodu)]),
+            etiket: "Aynı aileyi tekrar kaydetmeye çalış",
+            hile: true, devreDisi: !b.kartKayitli,
+            onClick: () => b.calistir("hile-aile-tekrar", "stkB", "aileKaydet", [b.kart.aileId, b.kart.kodlar.map(kodHash)]),
           })}
         </Hileler>
         <Neden>
           <p>
-            Zincire yazılan hiçbir şey silinemez. Bu yüzden kişisel veri yerine sadece kodun parmak izi tutuluyor.
-            Parmak izinden kod geri hesaplanamaz; ama kodu bilen biri, onun kayıtlı olduğunu doğrulayabilir.
+            Teslimde kullanılan kod işlem girdisinde görünür. Başarıyla kullanılan kod tekrar geçerli olmaz.
+            Bu tanıtımda kart tarayıcıda saklanır. Gerçek aile bilgisi girmeyin.
           </p>
         </Neden>
       </>
@@ -550,7 +639,7 @@ const ADIMLAR: Adim[] = [
       const acikKategori = talepler.find((t) => t.durum === 0 || t.durum === 1)?.kategori;
       const f = b.talepFormu;
       const secilenler = f.map((r, i) => ({ ...r, kategori: i })).filter((r) => r.secili);
-      const aileHash = kodHash(b.aileKodu);
+      const aileId = b.kart.aileId;
       const satirGuncelle = (i: number, deger: Partial<TalepSatiri>) =>
         b.setTalepFormu(f.map((r, k) => (k === i ? { ...r, ...deger } : r)));
       const bekleyenIdler = bekleyenler.map((t) => BigInt(t.id));
@@ -558,8 +647,7 @@ const ADIMLAR: Adim[] = [
         <>
           <BaslamadiNotu b={b} />
           <p className="giris">
-            Ailenin kripto cüzdanı yok, olması da beklenmiyor. Aile ihtiyaçlarını sahadaki görevliye söylüyor; görevli
-            ailenin tüm ihtiyaçlarını tek seferde sisteme giriyor. Talepleri ise başka bir STK doğruluyor.
+            Saha görevlisi ailenin ihtiyaçlarını tek işlemde kaydeder. Başka bir STK talepleri doğrular. Ailenin cüzdan açması gerekmez.
           </p>
           <table className="tablo talep-formu">
             <caption>Ailenin ihtiyaçları</caption>
@@ -617,10 +705,11 @@ const ADIMLAR: Adim[] = [
             etiket: secilenler.length
               ? `${secilenler.length} talebi tek işlemde gir`
               : "Talep girmek için kategori seç",
-            devreDisi: secilenler.length === 0,
+            devreDisi: !b.kartKayitli || secilenler.length === 0 || secilenler.some(r => !Number.isSafeInteger(r.adet) || r.adet < 1),
+            ipucu: secilenler.some(r => !Number.isSafeInteger(r.adet) || r.adet < 1) ? "Her seçili kategoriye pozitif bir tam sayı gir." : undefined,
             onClick: () =>
               b.calistir("talep-gir", "stkA", "talepleriOlustur", [
-                aileHash,
+                aileId,
                 secilenler.map((r) => r.kategori),
                 secilenler.map((r) => BigInt(r.adet)),
                 secilenler.map((r) => r.aciliyet),
@@ -656,7 +745,7 @@ const ADIMLAR: Adim[] = [
               ipucu: acikKategori === undefined ? "Önce talepleri gir." : undefined,
               onClick: () =>
                 acikKategori !== undefined &&
-                b.calistir("hile-talep-ikinci", "stkA", "talepOlustur", [aileHash, acikKategori, 1n, 1]),
+                b.calistir("hile-talep-ikinci", "stkA", "talepOlustur", [aileId, acikKategori, 1n, 1]),
             })}
           </Hileler>
           {talepler.length > 0 && (
@@ -688,8 +777,7 @@ const ADIMLAR: Adim[] = [
           )}
           <Neden>
             <p>
-              Talepler sabit kategorilerden seçiliyor, serbest metin yok. Biri "kızımın kalp ilacı" yazsaydı bu sağlık
-              bilgisi zincirde sonsuza kadar herkese açık kalırdı. Bu yüzden ilaç kategorisi bilerek yok.
+              Sabit kategoriler, kişisel bilgilerin yanlışlıkla herkese açık bir işlem kaydına yazılmasını önlemeye yardımcı olur.
             </p>
           </Neden>
         </>
@@ -713,13 +801,16 @@ const ADIMLAR: Adim[] = [
         <>
           <BaslamadiNotu b={b} />
           <p className="giris">
-            Dağıtım noktasında aile kartındaki kodu gösteriyor. Dayanışma Platformu kodu sisteme giriyor ve o gün
-            verilen yardımları, ailenin doğrulanmış taleplerine bağlayarak tek işlemde kaydediyor.
+            Her başarılı ziyaret bir kod tüketir. Aynı anda seçilen talepler tek ziyaret sayılır.
+            İşlem geri alınırsa kod da kullanılmamış kalır.
           </p>
-          <label className="alan-tek">
-            Ailenin gösterdiği kod
-            <input value={b.teslimKodu} onChange={(e) => b.setTeslimKodu(e.target.value.toUpperCase())} />
-          </label>
+          {!b.saltOkunur && (
+            <label className="alan-tek">
+              Ailenin gösterdiği kod
+              <input value={b.teslimKodu} onChange={(e) => b.setTeslimKodu(e.target.value.toUpperCase().trim())} />
+              <span>{b.kart.kodlar.length - b.kullanilan.size} kod kaldı. Kullanılmış kodları kartta görebilirsin.</span>
+            </label>
+          )}
           {dogrulananlar.length > 0 ? (
             <fieldset className="teslim-listesi">
               <legend>Bu dağıtımda verilenler</legend>
@@ -741,7 +832,7 @@ const ADIMLAR: Adim[] = [
             id: "teslim",
             rol: "stkC",
             etiket: secili.length ? `${secili.length} talebin teslimini kaydet` : "Teslimi kaydet",
-            devreDisi: secili.length === 0,
+            devreDisi: secili.length === 0 || !b.teslimKodu,
             onClick: () => b.calistir("teslim", "stkC", "teslimleriOnayla", [b.teslimKodu, seciliIdler]),
           })}
           <Hileler b={b}>
@@ -776,8 +867,8 @@ const ADIMLAR: Adim[] = [
           </Hileler>
           <Neden>
             <p>
-              Hayalet aileye teslim yazılamaz, çünkü kod kayıtlı olmalı. Aileyi kaydeden kurum teslimi kendisi
-              onaylayamaz, çünkü ikinci bir kurum gerekir. Sahte teslim için en az iki kurumun anlaşması şart.
+              Teslimi kaydeden STK hem aileyi kaydeden hem de ilgili talebi oluşturan STK’dan farklı olmalıdır.
+              Toplu teslimde bu kural her talep için ayrı denetlenir.
             </p>
           </Neden>
         </>
@@ -795,15 +886,14 @@ const ADIMLAR: Adim[] = [
       const kategori = son ? son.kategori : 0;
       // Henüz hiç talebi olmayan bir kategori: beklemeden kabul edilmesi gereken örnek
       const kullanilan = new Set(ailedenTalepler(b).map((t) => t.kategori));
-      const bos = KATEGORILER.findIndex((_, i) => !kullanilan.has(i));
+      const bos = KATEGORILER.findIndex((_, i) => i !== kategori && !kullanilan.has(i));
       const baska = bos >= 0 ? bos : (kategori + 1) % KATEGORILER.length;
-      const aileHash = kodHash(b.aileKodu);
+      const aileId = b.kart.aileId;
       return (
         <>
           <BaslamadiNotu b={b} />
           <p className="giris">
-            Aynı aile aynı kategoride ancak 30 günde bir yardım alabilir. Farklı kategorilerde ise beklemesi gerekmez:
-            gıda aldıktan ertesi gün battaniye isteyebilir.
+            Teslimden sonra aynı aile aynı kategoride yeni bir talep açmak için 30 gün bekler. Başka bir kategorideki ilk talep için bu süre aranmaz.
           </p>
           {b.durum && (
             <p className="not">
@@ -824,17 +914,17 @@ const ADIMLAR: Adim[] = [
             id: "kural-ayni",
             rol: "stkA",
             etiket: `Yeni ${KATEGORILER[kategori].toLowerCase()} talebi gir`,
-            ipucu: AG.zamanSarilabilir
-              ? "30 gün dolmadan denersen zincir reddeder; ileri sardıktan sonra kabul eder."
-              : "Son teslimin üzerinden 30 gün geçmediği için zincir reddetmeli.",
-            onClick: () => b.calistir("kural-ayni", "stkA", "talepOlustur", [aileHash, kategori, 1n, 2]),
+            devreDisi: !son,
+            ipucu: !son ? "Önce bir teslim kaydet." : "Yeni talep için son teslimden bu yana 30 gün geçmeli ve aynı kategoride açık talep bulunmamalı.",
+            onClick: () => b.calistir("kural-ayni", "stkA", "talepOlustur", [aileId, kategori, 1n, 2]),
           })}
           {E(b, {
             id: "kural-baska",
             rol: "stkA",
             etiket: `${KATEGORILER[baska]} talebi gir`,
-            ipucu: "Farklı kategori: beklemeden kabul edilir.",
-            onClick: () => b.calistir("kural-baska", "stkA", "talepOlustur", [aileHash, baska, 1n, 1]),
+            devreDisi: !b.kartKayitli || bos < 0,
+            ipucu: bos < 0 ? "Bu aile için kullanılmamış kategori kalmadı." : "Bu kategoride henüz kayıt yok, bekleme süresi uygulanmaz.",
+            onClick: () => b.calistir("kural-baska", "stkA", "talepOlustur", [aileId, baska, 1n, 1]),
           })}
           {AG.zamanSarilabilir ? (
             !b.saltOkunur && (
@@ -855,14 +945,13 @@ const ADIMLAR: Adim[] = [
             )
           ) : (
             <p className="not">
-              Sepolia gerçek bir ağ: zamanı ileri saramayız. Burada kuralın 30 gün dolmadan talebi reddettiğini
-              görebilirsin. 30 gün sonra izin verdiğini ise otomatik testler (
-              <code>test_30GunSonraAyniKategoridenTalepVeTeslim</code>) ve yerel demo gösteriyor.
+              Sepolia’da zamanı ileri alamayız. Aynı kategoride yeni talep için son teslimden sonra 30 gün geçmesi gerekir.
+              Bu sınırın iki tarafını yerel ağda ve otomatik testlerde sınadık.
             </p>
           )}
           <Neden>
             <p>
-              Kural sözleşmenin içinde, yani hiçbir görevli "bu seferlik" diyerek esnetemez. Bekleme süresi yardım
+              Sözleşme, süre kuralını her görevliye uygular. Bekleme süresi yardım
               türüne göre değişebilir; gerçek bir sistemde her kategori için ayrı belirlenebilir.
             </p>
           </Neden>
@@ -873,24 +962,24 @@ const ADIMLAR: Adim[] = [
   // -------------------------------------------------------------------------
   {
     no: 8,
-    kisaAd: "Kampanya sonu ve iade",
+    kisaAd: "Kapanış ve iade",
     baslik: "Kampanya sonu ve iade",
     icerik: (b) => {
       const d = b.durum;
       const kalanSaniye = d ? Number(d.sonTarih - d.zincirSaati) + 60 : 0;
-      const bitti = d ? tahminiZincirSaati(d) > Number(d.sonTarih) : false;
+      const bitti = d ? d.zincirSaati > d.sonTarih : false;
       const tahmin = (rol: RolId) => {
         if (!d || d.toplamBagis === 0n) return null;
         const bagis = d.bagislar[rol] ?? 0n;
-        return (bagis * d.kasa) / d.toplamBagis;
+        return (bagis * (d.iadeHavuzu || d.kasa)) / d.toplamBagis;
       };
       const ayseTahmin = tahmin("bagisciAyse");
       return (
         <>
           <BaslamadiNotu b={b} />
           <p className="giris">
-            Kampanya süresi doldu ama sevkiyat aşaması hiç onaylanmadı. Kasada kalan para bağışçılara geri dönüyor:
-            herkes bağışı oranında pay alıyor, kimin önce geldiği fark etmiyor.
+            Süre dolduğunda tüm aşamalar bitmiş olsa bile kalan bakiye bağış oranlarına göre iade edilir.
+            Her bağışçı kendi payını talep eder.
           </p>
           {d && (
             <p className="not">
@@ -903,7 +992,7 @@ const ADIMLAR: Adim[] = [
               {ayseTahmin !== null && !bitti && ` Şu an iade başlasa Ayşe ${eth(ayseTahmin)} alırdı.`}
             </p>
           )}
-          <Hileler b={b} baslik="Önce: süre dolmadan dene">
+          <Hileler b={b} baslik="Süre dolmadan iade denemesi">
             {E(b, {
               id: "hile-iade-erken",
               rol: "bagisciAyse",
@@ -949,9 +1038,8 @@ const ADIMLAR: Adim[] = [
           </Hileler>
           <Neden>
             <p>
-              İlk tasarımda iade "ilk gelen alır" mantığıyla çalışıyordu: erken davranan tüm bağışını geri alıyor, geç
-              kalan hiçbir şey alamıyordu. Şimdi ilk iade isteğinde kasa donduruluyor ve herkes{" "}
-              <em>bağışı × kalan para ÷ toplam bağış</em> kadar alıyor.
+              İlk geçerli iade talebi havuzu sabitler. Her pay <em>bağış × sabit havuz ÷ toplam bağış</em>
+              formülüyle hesaplanır. Tam sayı bölmesinden kalan küsurat sözleşmede kalır.
             </p>
           </Neden>
         </>
