@@ -1,26 +1,56 @@
-# Afet Bağış Takip arayüzü
+# Afet bağışı takip demo sitesi
 
-React arayüzü yedi test hesabı adına işlem gönderir. [Ana README](../README.md) kurulum, derleme ve yerel ağ komutlarını içerir.
+Yerel ağı sunum sırasında kullanabilirsin. Sepolia'da ise kampanya bağlantısını paylaşabilir ve işlemleri Etherscan'de görebilirsin.
 
-## Çalıştırma
+## 1. Yerel ağda çalıştırma
 
-Yerel ağ için zincir kimliği 31337 ve bağlantı adresi `http://127.0.0.1:8545` olmalıdır. Yerel Hardhat düğümü veya aynı test hesaplarını kullanan Anvil çalışırken proje kökünde `npm.cmd --prefix web run dev` komutunu kullanın. Tarayıcıda Vite'ın gösterdiği yerel adresi açın. Zaman ilerletme yalnızca yerel ağda kullanılabilir.
+[Kurulumu](../README.md#kurulum) tamamladıktan sonra proje kökünde iki terminal aç.
 
-`npm.cmd --prefix web run sync-abi` derlenmiş sözleşmenin ABI ve oluşturma kodunu günceller. Derleme dosyası yoksa mevcut TypeScript kopyası korunur. Yeni bir sözleşme sürümüne geçerken bu kopyanın güncel `production` çıktısıyla eşleştiğini kontrol edin.
+İlk terminalde yerel ağı başlat ve açık bırak.
 
-`npm.cmd --prefix web run build:sepolia` yalnızca yerel bir derlemedir. Sepolia profili test cüzdanlarını ve kampanya süresini yöneten ek bir hazırlık ekranı içerir. Eski bir sözleşme adresi güncel arayüzle uyumlu olmayabilir.
+```sh
+npx hardhat node
+```
 
-## Sekiz adım
+İstersen aynı adreste Anvil de kullanabilirsin. Bu durumda ilk terminalde yalnızca şu komutu çalıştır.
 
-| Adım | İşlev |
-|---|---|
-| 1. Kampanyayı kur | Yönetici taslağı oluşturur ve planı kesinleştirir. Üç STK katılımını ayrı ayrı kabul eder. |
-| 2. Bağış topla | Katılım tamamlandıktan sonra iki örnek bağışçı işlem gönderebilir. |
-| 3. Aşamayı onayla | Faturanın ham baytlarından Keccak-256 özeti hesaplanır. Aynı içerikli farklı adlar aynı özeti verir. Farklı özete verilen oy kaydedilir. Ödeme için aynı özette iki oy gerekir. |
-| 4. Aileyi kaydet | Sabit aile kimliği ve sekiz kodun özetleri kaydedilir. Kullanılmış kodlar kartta işaretlenir. |
-| 5. İhtiyaç talebi | Talebi oluşturan STK kendi talebini doğrulayamaz. Tablo kategori başına açık talep sayısını gösterir. Aciliyet bilgi amaçlıdır. |
-| 6. Teslim et | Teslimi kaydeden STK hem aileyi kaydedenden hem talebi oluşturandan farklı olmalıdır. Bir toplu teslim bir kod tüketir. |
-| 7. 30 gün kuralı | Bekleme süresi aile ve kategoriye bağlıdır. Yeni kod bu süreyi sıfırlamaz. |
-| 8. Kampanya sonu ve iade | Süre dolduktan sonra ilk geçerli talep kalan havuzu sabitler. Her bağışçı kendi payını alır. |
+```sh
+anvil --host 127.0.0.1 --port 8545 --chain-id 31337 --hardfork osaka
+```
 
-**Hatalı işlemleri göster** seçeneği ek kontrolleri açar. Simülasyonda reddedilen denemeler yerel ekranda görünür. Zincire gönderilen bir işlem geri alınırsa ücret doğabilir. Sadece örnek dosyalar ve test hesapları kullanın.
+İkinci terminalde siteyi başlat.
+
+```sh
+cd web
+npm run dev
+```
+
+Terminalde çıkan adresi tarayıcıda aç. Sol menüdeki adımları sırayla izleyebilirsin.
+
+- **Aşamayı onayla** adımında aynı dosyayı farklı bir adla seçsen de özet değişmez. İki farklı içeriğe verilen oylar bir araya gelmez.
+- **Teslim et** adımında birden fazla talep seçsen de karttan tek kod kullanılır.
+- **30 gün kuralı** adımında zamanı ileri sarıp aynı kategoride yeniden talep açabilirsin.
+- **Kapanış ve iade** adımında kampanya süresini bitirip iki bağışçının paylarını kontrol edebilirsin.
+
+**Hatalı işlemleri göster** seçeneğiyle aynı STK'nın ikinci kez oy vermesi gibi durumları deneyebilirsin. **Demoyu sıfırla** kampanyayı ekrandan kaldırır. Yerel ağın saatini ve hesap bakiyelerini sıfırlamak için ağ sürecini yeniden başlat.
+
+## 2. Sepolia'da çalıştırma
+
+Proje kökünden çalıştır.
+
+```sh
+cd web
+npm run dev:sepolia
+```
+
+1. **Hazırlık** ekranında yönetici adresini kopyala. Ekrandaki bağlantıdan bu adrese Sepolia test ETH'si iste.
+2. **Bakiyeleri yenile** düğmesine bas. Bakiye geldiğinde **Rollere test ETH dağıt** seçeneğini kullan.
+3. **Kampanyayı kur** adımında süreyi seç. Varsayılan süre 20 dakika. Kurulumdan sonra **Linki kopyala** ile kampanyayı salt okunur olarak paylaşabilirsin.
+
+Sepolia'da zamanı ileri alamazsın. İade için kampanya süresinin, aynı kategoride yeni talep için teslimden sonra 30 günün geçmesi gerekir.
+
+Site yedi deneme cüzdanının anahtarlarını bu tarayıcıda saklar. Yalnızca test ETH'si ve örnek veriler kullan. Teslim kodu işlem verisinde görülebilir.
+
+## 3. Siteyi derleme
+
+`web` klasöründe `npm run build:sepolia` komutu siteyi `dist` klasörüne derler. Bu komut sözleşme dağıtmaz. GitHub Pages kullanıyorsan `npm run yayinla` derleme sonucunu `gh-pages` dalına gönderir.

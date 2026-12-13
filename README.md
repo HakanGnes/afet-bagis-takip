@@ -1,90 +1,42 @@
 # Afet Bağış Takip
 
-Afet yardımlarında bağışları, tedarikçi ödemelerini ve ailelere yapılan teslimleri bir Ethereum akıllı sözleşmesinde izleyen ders projesi.
+[Canlı demo](https://afet-bagis-takip.vercel.app) · [Demoyu çalıştırma](web/README.md)
 
-[Canlı demo · Sepolia](https://afet-bagis-takip.vercel.app) · [Kaynak kod](https://github.com/HakanGnes/afet-bagis-takip)
+Örnek kampanyada iki bağışçı, bir konteyner kent için 500 battaniyenin satın alınmasına ve bölgeye gönderilmesine katkıda bulunuyor. Satın alma ve sevkiyat için ayrı ayrı ödeme yapılıyor.
 
-Yönetici harcama planını kesinleştirir. Üç STK kendi adresinden katılımı kabul edince bağışlar açılır. Aynı aşamada aynı dosya özeti iki farklı STK’dan oy aldığında ödeme yapılır. Belgenin doğruluğunu STK’lar değerlendirir. Süre sonunda kalan bakiye, tamamlanan kampanyalar dahil, ilk geçerli iade talebinde sabitlenen havuzdan bağış oranına göre geri alınabilir. Tam sayı bölmesinden kalan küsurat sözleşmede kalır.
+Yönetici harcama planını kesinleştiriyor. Üç STK da plana katılınca kampanya bağışa açılıyor. Her aşamada iki STK aynı dosya özetini onaylarsa sözleşme tedarikçiye ödeme yapıyor. Fatura dosyası tarayıcıda kalıyor.
 
-Aile kimliği teslim kodlarından bağımsızdır. Kartta sekiz tek kullanımlık kod vardır. Bir ziyarette birden çok talep tek kodla karşılanabilir. Talebi oluşturan veya aileyi kaydeden STK o talebin teslimini kaydedemez. Otuz gün kuralı aile ve kategori bazında izlenir.
+Teslim sırasında aileden cüzdan istenmiyor. Görevli, ailenin kartındaki tek bir kodla aynı ziyarette birden fazla talebi karşılayabiliyor. Aileyi kaydeden veya talebi açan STK o talebin teslimini bildiremiyor. Süre sonunda bağışçılar kalan bakiyeden bağışları oranında iade alabiliyor.
 
-## Klasörler
+## Kurulum
 
-| Yol | İçerik |
-|---|---|
-| `contracts/YardimKampanyasi.sol` | Kampanya sözleşmesi |
-| `contracts/YardimKampanyasi.t.sol` | Solidity testleri ve yerel geri çağrı testi |
-| `hardhat.config.ts` | Solidity 0.8.34, ağlar ve derleme profilleri |
-| `scripts/olcum.ps1` | İki profil için testler, boyutlar ve işlem makbuzları |
-| `web/src/` | React, viem, sekiz adım ve kayıt paneli |
-| `web/scripts/sync-abi.mjs` | Derlenen ABI ve oluşturma kodunu web uygulamasına aktarır |
+Node.js 24 ile proje kökünde çalıştırın.
 
-## Teknoloji ve kurulum
-
-Sözleşme Solidity 0.8.34 ile derlenir. Projede Hardhat 3 ve viem araç takımı bulunur. Web arayüzü React 18, TypeScript 5, viem 2 ve Vite 6 kullanır. Windows üzerinde Node.js 24 ve PowerShell 7 ile proje kökünden çalışın. Tam paket sürümleri ilgili `package-lock.json` dosyalarındadır.
-
-İlk web kurulumu için boş bir çalışma kopyasında şu komutu çalıştırın. `npm ci` varsa ilgili `node_modules` içeriğini temizler.
-
-```powershell
-npm.cmd --prefix web ci --ignore-scripts --no-audit --no-fund --allow-git=none
+```sh
+npm ci
+npm --prefix web ci
 ```
 
-Kök kilit dosyasında `forge-std` 1.17.0 bir GitHub bağımlılığıdır. Git erişimi kapalı bir ortamda kök kurulumu yapmayın. Aşağıdaki Foundry yolu için kök `node_modules` klasörü gerekmez.
+## Sözleşme ve testler
 
-## Yerel test ve A/B ölçümü
+Sözleşme ve Solidity testleri [contracts](contracts) klasöründe. Hardhat ile testleri çalıştırmak ve arayüzün kullandığı sözleşmeyi güncellemek için aşağıdaki komutları kullanın.
 
-A sürümü için `5ee5e92` kaynak kopyasını, B sürümü için bu proje kökünü kullanın. A kopyasında `contracts` dizini bulunmalıdır. Araç dizininde `forge.exe`, `anvil.exe`, `cast.exe`, `solc.exe` ve `forge-std-1.17.0/src/Test.sol` mevcut olmalıdır. Kullanılan sürümler Foundry 1.10.1 ve solc 0.8.34'tür. Aşağıdaki örnek, her iki yolun da PowerShell değişkenlerinde tanımlandığını varsayar.
-
-```powershell
-.\scripts\olcum.ps1 -AKaynak $AKaynak -AracDizini $AracDizini
+```sh
+npx hardhat test solidity
+npx hardhat build --build-profile production --force
+npm --prefix web run sync-abi
 ```
 
-Betik kaynakları `olcum-AB-YYYYMMDD-HHMMSS` altında A ve B klasörlerine kopyalar. İki sürümü de Osaka EVM için derler. `default` profilinde iyileştirici kapalıdır. `production` profilinde açıktır ve `runs = 200` kullanılır. Forge testlerinin adları ve sayıları kaynakla karşılaştırılır. Her profilde ayrı bir Anvil süreci açılır ve test işlemleri yerel zincirde yürütülür.
+Arayüz, derleme çıktısı yoksa depodaki [ABI ve oluşturma kodunu](web/src/contract/YardimKampanyasi.ts) kullanır. Sözleşmeyi değiştirdiyseniz yeni bir kampanya başlatın.
 
-- `test.log` testleri ve fonksiyon istatistiklerini içerir.
-- `makbuzlar.json` ham işlemleri ve makbuzları içerir. Etiketsiz işlemler senaryoyu hazırlar.
-- `gas.json` her işlem için yeni kampanyalarda alınmış üç başarılı makbuzun `gasUsed` değerlerini ve medyanını verir. İlk ve ikinci onaylar ile iadeler ayrı ölçülür. ETH karşılığı 1 gwei varsayımına dayanır. 500 aile değeri doğrusal tahmindir.
-- `derleme.json` oluşturma ve çalışma zamanı boyutlarını verir. EIP-170 karşılaştırmasında çalışma zamanı boyutu kullanılır.
-- `karsilastirma.json` ve `ozet.json` iki sürümün sonuçlarını bir araya getirir.
+## İşlem maliyetlerini karşılaştırma
 
-## Arayüzü yerelde çalıştırma
-
-Arayüzün ABI ve oluşturma kodu `web/src/contract/YardimKampanyasi.ts` dosyasındadır. Sözleşme değiştiğinde B'nin güncel `production` çıktısını kullanın. Foundry ölçümünden sonra aşağıdaki komutlarda `$olcum` değişkenine üretilen klasörün yolunu verin. Bu örnek mevcut bir derleme dosyasının üzerine yazmadan önce durur.
+Rapordaki ölçümlerde başlangıç sürümü olarak [5ee5e92](https://github.com/HakanGnes/afet-bagis-takip/tree/5ee5e92dd51a60234eb6e94a666c9f230b695e35) kullanıldı. Sonuçları yeniden almak için bu sürümü ayrı bir klasöre çıkarın. Windows'ta PowerShell 7 ile proje kökünden çalıştırın.
 
 ```powershell
-$hedef = 'artifacts/contracts/YardimKampanyasi.sol/YardimKampanyasi.json'
-if (Test-Path -LiteralPath $hedef) { throw 'Önce mevcut derleme çıktısını kontrol edin.' }
-New-Item -ItemType Directory -Path (Split-Path $hedef) -Force | Out-Null
-Copy-Item -LiteralPath "$olcum/B/production/YardimKampanyasi.json" -Destination $hedef
-npm.cmd --prefix web run sync-abi
+.\scripts\olcum.ps1 -AKaynak 'C:\proje\ilk-surum' -AracDizini 'C:\proje\araclar'
 ```
 
-Bir terminalde yerel ağı, diğerinde arayüzü başlatın. İki ağ sürecini aynı bağlantı noktasında birlikte çalıştırmayın.
+Örnekteki yolları kendi klasörlerinize göre değiştirin. İlk klasörde `contracts`, araç klasöründe Foundry 1.10.1 (`forge.exe`, `anvil.exe`, `cast.exe`), Solidity 0.8.34 (`solc.exe`) ve `forge-std-1.17.0/src` olmalı. Ölçüm için web bağımlılıklarını kurmak yeterli.
 
-```powershell
-& "$AracDizini\anvil.exe" --host 127.0.0.1 --port 8545 --chain-id 31337 --hardfork osaka --quiet
-```
-
-```powershell
-npm.cmd --prefix web run dev
-```
-
-Ağ profili arayüzde “Yerel Hardhat ağı” olarak görünür. Anvil aynı yerel bağlantı adresi, zincir kimliği ve test hesaplarıyla çalışır. Arayüzün sekiz adımı için [web açıklamalarına](web/README.md) bakın.
-
-## Hardhat ile çalışma
-
-Kök bağımlılıklarının erişilebilir olduğu yeni bir çalışma kopyasında kurulum komutu `npm.cmd ci` şeklindedir. Hardhat zaten kuruluysa aşağıdaki komutlar yerel yürütülebilir dosyayı kullanır. Web eşitlemesinden önce en son `production` profili derlenmelidir.
-
-```powershell
-foreach ($profil in 'default','production') {
-    .\node_modules\.bin\hardhat.cmd build --build-profile $profil --force
-    .\node_modules\.bin\hardhat.cmd test solidity --build-profile $profil
-}
-npm.cmd --prefix web run sync-abi
-```
-
-## Web derlemesi ve test sınırları
-
-`npm.cmd --prefix web run build:sepolia` yerelde TypeScript kontrolü yapar ve `web/dist` üretir. Bu komut yayın veya sözleşme dağıtımı yapmaz. Canlı bağlantı farklı bir sürümü gösterebilir. Yeni bir kampanya yeni bir sözleşme kullanır.
-
-**Yalnızca test amaçlıdır.** Gerçek para, yararlanıcı bilgisi veya hassas belge kullanmayın. Yerel hesaplar herkese açık test anahtarları kullanır. Sepolia modundaki yedi test cüzdanının anahtarları ve örnek aile kartı tarayıcıda saklanır. Teslim kodu işlem girdisinde görünür. Tek kullanımlık kodlar fiziksel teslimi, farklı adresler de kurumların bağımsızlığını kanıtlamaz. Simülasyon ile işlemin gerçekleştiği an arasında durum değişebilir.
+Betik iki sürümü de iyileştirici kapalı ve açıkken sınar. Her işlemi yerel Anvil ağında üç kez ölçer. Sonuçlar `olcum-AB-*` klasöründeki `ozet.json` ve `karsilastirma.json` dosyalarına yazılır.
